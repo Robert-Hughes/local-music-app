@@ -1,0 +1,487 @@
+package uk.rob.localmusic
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ComponentName
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
+import android.widget.*
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+
+class MainActivity:Activity(){
+    private val paper=Color.rgb(250,242,230)
+    private val ink=Color.rgb(26,26,26)
+    private val blue=Color.rgb(18,58,205)
+    private val muted=Color.rgb(107,100,93)
+    private val rule=Color.rgb(222,211,198)
+    private val softBlue=Color.rgb(230,232,246)
+    private val handler=Handler(Looper.getMainLooper())
+    private var controller:MediaController?=null
+    private var controllerFuture:ListenableFuture<MediaController>?=null
+    private var snapshot:Snapshot?=null
+    private var currentList="Main"
+    private var visibleTracks:List<Track> = emptyList()
+    private var query=""
+    private var ratingFilter=false
+    private var christmasFilter=false
+    private var sortByTitle=false
+    private var searchOpen=false
+    private var expanded=false
+    private var wide=false
+    private var dragging=false
+    private var currentArtwork:String?=null
+    private var currentRow:String?=null
+    private var heroKey:String?=null
+    private lateinit var root:LinearLayout
+    private lateinit var body:LinearLayout
+    private lateinit var library:LinearLayout
+    private lateinit var player:ScrollView
+    private lateinit var mini:LinearLayout
+    private lateinit var header:LinearLayout
+    private lateinit var status:TextView
+    private lateinit var tabs:LinearLayout
+    private lateinit var tabScroll:HorizontalScrollView
+    private lateinit var trackList:ListView
+    private lateinit var heroArt:ImageView
+    private lateinit var heroTitle:TextView
+    private lateinit var heroInfo:TextView
+    private lateinit var searchBox:EditText
+    private lateinit var fullTitle:TextView
+    private lateinit var fullArtist:TextView
+    private lateinit var miniTitle:TextView
+    private lateinit var miniArtist:TextView
+    private lateinit var miniArt:ImageView
+    private lateinit var art:ImageView
+    private lateinit var timeCurrent:TextView
+    private lateinit var timeTotal:TextView
+    private lateinit var seek:SeekBar
+    private lateinit var miniProgress:ProgressBar
+    private lateinit var play:ImageButton
+    private lateinit var miniPlay:ImageButton
+    private lateinit var shuffle:ImageButton
+    private lateinit var repeat:ImageButton
+    private lateinit var queueLabel:TextView
+    private lateinit var adapter:TrackAdapter
+    private val ticker=object:Runnable{override fun run(){updatePlayer();handler.postDelayed(this,500)}}
+
+    private fun chooseFolder(){
+        val intent=Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        MusicRepository.root(this)?.let{intent.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,it)}
+        startActivityForResult(intent,20)
+    }
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode!=20||resultCode!=RESULT_OK)return
+        val uri=data?.data?:return
+        try{
+            contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            MusicRepository.setRoot(this,uri);Artwork.clear();heroKey=null;scan()
+        }catch(e:Exception){status.text="Could not open folder: ${e.message}"}
+    }
+    override fun onCreate(state:Bundle?){
+        super.onCreate(state)
+        currentList=state?.getString("list")?:getPreferences(0).getString("list","Main")?:"Main"
+        query=state?.getString("query")?:"";searchOpen=state?.getBoolean("search")?:false
+        ratingFilter=state?.getBoolean("rating")?:false;christmasFilter=state?.getBoolean("christmas")?:false;sortByTitle=state?.getBoolean("sort")?:false
+        expanded=state?.getBoolean("expanded")?:false
+        createUi()
+        showLists()
+        if(MusicRepository.root(this)==null)status.text="Choose your Music folder in the menu."
+        else scan()
+    }
+    override fun onSaveInstanceState(out:Bundle){
+        super.onSaveInstanceState(out)
+        out.putString("list",currentList);out.putString("query",query)
+        out.putBoolean("rating",ratingFilter);out.putBoolean("christmas",christmasFilter);out.putBoolean("sort",sortByTitle);out.putBoolean("expanded",expanded);out.putBoolean("search",searchOpen)
+    }
+    @Deprecated("Back handling for compatibility")
+    override fun onBackPressed(){
+        if(expanded&&!wide){expanded=false;applyLayout()}else if(searchOpen){toggleSearch(false)}else super.onBackPressed()
+    }
+    override fun onStart(){
+        super.onStart()
+        val token=SessionToken(this,ComponentName(this,PlaybackService::class.java))
+        val future=MediaController.Builder(this,token).buildAsync()
+        controllerFuture=future
+        future.addListener({
+            if(controllerFuture==future)runCatching{future.get()}.onSuccess{c->
+                controller=c
+                c.addListener(object:Player.Listener{
+                    override fun onEvents(player:Player,events:Player.Events){updatePlayer()}
+                    override fun onPlayerError(error:androidx.media3.common.PlaybackException){Toast.makeText(this@MainActivity,"Playback error: ${error.message}",Toast.LENGTH_LONG).show()}
+                });updatePlayer()
+            }
+        },mainExecutor)
+        handler.post(ticker)
+    }
+    override fun onStop(){
+        handler.removeCallbacks(ticker);controllerFuture?.let(MediaController::releaseFuture);controllerFuture=null;controller=null
+        super.onStop()
+    }
+    private fun dp(v:Int)=(v*resources.displayMetrics.density).toInt()
+    private fun rounded(color:Int,radius:Int=5,stroke:Int?=null)=GradientDrawable().apply{
+        setColor(color);cornerRadius=dp(radius).toFloat();stroke?.let{setStroke(dp(1),it)}
+    }
+    private fun ripple(color:Int,radius:Int=5,stroke:Int?=null)=RippleDrawable(ColorStateList.valueOf(0x25123ACD),rounded(color,radius,stroke),null)
+    private fun vertical()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+    private fun horizontal()=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
+    private fun label(s:String,size:Float=15f,col:Int=ink,bold:Boolean=false,condensed:Boolean=false)=TextView(this).apply{
+        text=s;textSize=size;setTextColor(col);setIncludeFontPadding(false)
+        typeface=Typeface.create(if(condensed)"sans-serif-condensed" else if(bold)"sans-serif-medium" else "sans-serif",if(bold&&condensed)Typeface.BOLD else Typeface.NORMAL)
+    }
+    private fun gap(parent:LinearLayout,n:Int){
+        parent.addView(View(this),if(parent.orientation==LinearLayout.VERTICAL)LinearLayout.LayoutParams(1,dp(n))else LinearLayout.LayoutParams(dp(n),1))
+    }
+    private fun icon(res:Int,desc:String,size:Int=44,filled:Boolean=false,accented:Boolean=false,action:()->Unit)=ImageButton(this).apply{
+        contentDescription=desc;setImageResource(res);setColorFilter(if(filled)Color.WHITE else if(accented)blue else ink)
+        background=ripple(if(filled)ink else Color.TRANSPARENT,size/2)
+        scaleType=ImageView.ScaleType.CENTER_INSIDE
+        val pad=if(size>=60)18 else 10
+        setPadding(dp(pad),dp(pad),dp(pad),dp(pad))
+        layoutParams=LinearLayout.LayoutParams(dp(size),dp(size));setOnClickListener{action()}
+    }
+    private fun actionButton(title:String,res:Int,filled:Boolean=false,click:()->Unit)=horizontal().apply{
+        gravity=Gravity.CENTER;background=ripple(if(filled)blue else paper,24,if(filled)null else ink)
+        val x=ImageView(this@MainActivity).apply{setImageResource(res);setColorFilter(if(filled)Color.WHITE else ink)}
+        addView(x,LinearLayout.LayoutParams(dp(18),dp(18)));gap(this,9)
+        addView(label(title,13f,if(filled)Color.WHITE else ink,true).apply{letterSpacing=.09f})
+        contentDescription=title;setOnClickListener{click()};isFocusable=true
+    }
+    private fun image(size:Int,radius:Int=5)=ImageView(this).apply{
+        background=rounded(rule,radius);clipToOutline=true;setImageResource(R.drawable.art_placeholder);scaleType=ImageView.ScaleType.CENTER_CROP
+        layoutParams=LinearLayout.LayoutParams(dp(size),dp(size))
+    }
+    private fun ruleView()=View(this).apply{setBackgroundColor(rule)}
+    private fun createUi(){
+        wide=resources.configuration.screenWidthDp>=650
+        root=vertical().apply{setBackgroundColor(paper);setPadding(dp(16),dp(8),dp(16),dp(4));isFocusableInTouchMode=true}
+        setContentView(root)
+        root.setOnApplyWindowInsetsListener{v,insets->
+            if(android.os.Build.VERSION.SDK_INT>=30){val ins=insets.getInsets(android.view.WindowInsets.Type.systemBars());v.setPadding(dp(16)+ins.left,dp(8)+ins.top,dp(16)+ins.right,dp(4)+ins.bottom)}
+            insets
+        }
+        header=horizontal()
+        header.addView(ImageView(this).apply{setImageResource(R.drawable.ic_music);contentDescription="Local Music"},LinearLayout.LayoutParams(dp(44),dp(44)))
+        gap(header,8)
+        header.addView(label("Local Music",25f,ink,true,true),LinearLayout.LayoutParams(0,-2,1f))
+        header.addView(icon(R.drawable.ic_search,"Search music",44){toggleSearch(!searchOpen)})
+        val menuIcon=icon(R.drawable.ic_more,"Library menu",44){}
+        menuIcon.setOnClickListener{showMenu(menuIcon)};header.addView(menuIcon)
+        root.addView(header);gap(root,12)
+        body=if(wide)horizontal()else vertical();body.gravity=Gravity.TOP
+        root.addView(body,LinearLayout.LayoutParams(-1,0,1f))
+        library=vertical()
+        body.addView(library,if(wide)LinearLayout.LayoutParams(0,-1,1.15f)else LinearLayout.LayoutParams(-1,0,1f))
+        library.addView(label("MUSIC LIBRARY",34f,ink,true,true).apply{letterSpacing=-.025f})
+        gap(library,10)
+        tabScroll=HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=true;isFillViewport=true;overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS}
+        tabs=horizontal();tabScroll.addView(tabs,FrameLayout.LayoutParams(-2,-2));library.addView(tabScroll,LinearLayout.LayoutParams(-1,-2))
+        gap(library,12)
+        searchBox=EditText(this).apply{
+            hint="Search songs, artists or tags";setHintTextColor(muted);setTextColor(ink);textSize=14f
+            isSingleLine=true;background=rounded(paper,5,rule);setPadding(dp(12),0,dp(12),0);setText(query);visibility=if(searchOpen)View.VISIBLE else View.GONE
+            addTextChangedListener(object:TextWatcher{
+                override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+                override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){query=s.toString();showTracks()}
+                override fun afterTextChanged(s:Editable?){}
+            })
+        }
+        library.addView(searchBox,LinearLayout.LayoutParams(-1,dp(46)).apply{bottomMargin=dp(8)})
+        val hero=FrameLayout(this).apply{background=rounded(Color.rgb(49,69,111),6);clipToOutline=true}
+        heroArt=ImageView(this).apply{scaleType=ImageView.ScaleType.CENTER_CROP}
+        hero.addView(heroArt,FrameLayout.LayoutParams(-1,-1))
+        hero.addView(View(this).apply{background=GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,intArrayOf(0xD9001028.toInt(),0x600D172D,0x15000000))},FrameLayout.LayoutParams(-1,-1))
+        val heroContent=horizontal().apply{setPadding(dp(15),dp(10),dp(14),dp(10))}
+        val titles=vertical()
+        titles.addView(label("PLAYLIST",10f,Color.WHITE,true).apply{letterSpacing=.25f})
+        gap(titles,4);heroTitle=label(currentList.uppercase(),35f,Color.WHITE,true,true).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END}
+        titles.addView(heroTitle);gap(titles,5);heroInfo=label("",12f,Color.WHITE).apply{letterSpacing=.04f};titles.addView(heroInfo)
+        heroContent.addView(titles,LinearLayout.LayoutParams(0,-2,1f))
+        val heroPlay=icon(R.drawable.ic_play,"Play selected playlist",44){startList(false)}.apply{setColorFilter(ink);background=ripple(paper,22)}
+        heroContent.addView(heroPlay)
+        hero.addView(heroContent,FrameLayout.LayoutParams(-1,-1))
+        library.addView(hero,LinearLayout.LayoutParams(-1,dp(115)));gap(library,11)
+        val actions=horizontal()
+        actions.addView(actionButton("PLAY",R.drawable.ic_play,true){startList(false)},LinearLayout.LayoutParams(0,dp(43),1f));gap(actions,8)
+        actions.addView(actionButton("SHUFFLE",R.drawable.ic_shuffle){startList(true)},LinearLayout.LayoutParams(0,dp(43),1f))
+        library.addView(actions);gap(library,6)
+        status=label("",11f,muted)
+        library.addView(status);gap(library,6)
+        trackList=ListView(this).apply{divider=null;dividerHeight=0;isVerticalScrollBarEnabled=false;clipToPadding=false;selector=rounded(Color.TRANSPARENT)}
+        adapter=TrackAdapter();trackList.adapter=adapter
+        library.addView(trackList,LinearLayout.LayoutParams(-1,0,1f))
+        trackList.setOnItemClickListener{_,_,position,_->startTrack(position)}
+        trackList.setOnItemLongClickListener{_,_,position,_->visibleTracks.getOrNull(position)?.let{showTrackOptions(it)};true}
+        if(wide)gap(body,18)
+        player=ScrollView(this).apply{isFillViewport=true;isVerticalScrollBarEnabled=false}
+        body.addView(player,if(wide)LinearLayout.LayoutParams(0,-1,1f)else LinearLayout.LayoutParams(-1,0,1f))
+        buildPlayer()
+        buildMini()
+        applyLayout()
+        root.requestFocus()
+    }
+    private fun toggleSearch(show:Boolean){
+        searchOpen=show;searchBox.visibility=if(show)View.VISIBLE else View.GONE
+        if(show){searchBox.requestFocus();(getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(searchBox,InputMethodManager.SHOW_IMPLICIT)}
+        else{(getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(searchBox.windowToken,0);searchBox.setText("");root.requestFocus()}
+    }
+    private fun showMenu(anchor:View){
+        PopupMenu(this,anchor).apply{
+            menu.add(0,1,0,"Choose Music folder");menu.add(0,2,0,"Refresh library")
+            menu.add(0,3,0,"Rated 3 or above").setCheckable(true).isChecked=ratingFilter
+            menu.add(0,4,0,"Christmas tracks only").setCheckable(true).isChecked=christmasFilter
+            menu.add(0,5,0,"Sort by title").setCheckable(true).isChecked=sortByTitle
+            menu.add(0,6,0,"View queue")
+            menu.add(0,7,0,"Switch playlist")
+            setOnMenuItemClickListener{item->when(item.itemId){
+                1->chooseFolder()
+                2->{Artwork.clear();heroKey=null;scan()}
+                3->{ratingFilter=!ratingFilter;showTracks()}
+                4->{christmasFilter=!christmasFilter;showTracks()}
+                5->{sortByTitle=!sortByTitle;showTracks()}
+                6->showQueue()
+                7->showPlaylistPicker()
+            };true};show()
+        }
+    }
+    private fun showTrackOptions(t:Track){
+        AlertDialog.Builder(this).setTitle(t.title).setItems(arrayOf("Add to queue","Track information")){_,i->
+            if(i==0){controller?.addMediaItem(MusicRepository.item(t));Toast.makeText(this,"Added to queue",Toast.LENGTH_SHORT).show()}
+            else{
+                val info=t.tags.entries.joinToString("\n"){(k,v)->"$k = ${v.joinToString(" / ")}"}
+                AlertDialog.Builder(this).setTitle(t.title).setMessage(info.ifBlank{t.path}).setPositiveButton("Done",null).show()
+            }
+        }.show()
+    }
+    private fun buildPlayer(){
+        val pane=vertical().apply{setPadding(if(wide)dp(12)else 0,0,if(wide)dp(6)else 0,dp(10))}
+        player.addView(pane,FrameLayout.LayoutParams(-1,-2))
+        val titleRow=horizontal()
+        val collapse=icon(R.drawable.ic_collapse,"Back to library",44){expanded=false;applyLayout()}
+        if(wide)collapse.visibility=View.INVISIBLE
+        titleRow.addView(collapse)
+        titleRow.addView(label("NOW PLAYING",13f,ink,true).apply{letterSpacing=.20f;gravity=Gravity.CENTER},LinearLayout.LayoutParams(0,-2,1f))
+        titleRow.addView(icon(R.drawable.ic_queue,"View queue",44){showQueue()})
+        pane.addView(titleRow);gap(pane,13)
+        val artSize=if(wide)minOf(420,(resources.configuration.screenWidthDp-112)/2)else resources.configuration.screenWidthDp-42
+        art=image(artSize.coerceAtLeast(160),5).apply{scaleType=ImageView.ScaleType.FIT_CENTER;background=rounded(rule,5)}
+        pane.addView(art,LinearLayout.LayoutParams(dp(artSize.coerceAtLeast(160)),dp(artSize.coerceAtLeast(160))).apply{gravity=Gravity.CENTER_HORIZONTAL})
+        gap(pane,18)
+        fullTitle=label("Nothing playing",31f,ink,true).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END}
+        fullArtist=label("Select a track",18f,muted).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END}
+        pane.addView(fullTitle);gap(pane,5);pane.addView(fullArtist);gap(pane,24)
+        seek=SeekBar(this).apply{
+            max=1000;progressTintList=ColorStateList.valueOf(blue);progressBackgroundTintList=ColorStateList.valueOf(rule);thumbTintList=ColorStateList.valueOf(blue)
+            setPadding(0,0,0,0);splitTrack=false
+            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+                override fun onProgressChanged(s:SeekBar?,p:Int,user:Boolean){}
+                override fun onStartTrackingTouch(s:SeekBar?){dragging=true}
+                override fun onStopTrackingTouch(s:SeekBar?){controller?.let{if(it.duration>0)it.seekTo(it.duration*progress/1000)};dragging=false}
+            })
+        }
+        pane.addView(seek,LinearLayout.LayoutParams(-1,dp(26)))
+        val timeRow=horizontal();timeCurrent=label("0:00",13f,muted);timeTotal=label("0:00",13f,muted)
+        timeRow.addView(timeCurrent,LinearLayout.LayoutParams(0,-2,1f));timeRow.addView(timeTotal)
+        pane.addView(timeRow);gap(pane,18)
+        val controls=horizontal().apply{gravity=Gravity.CENTER}
+        shuffle=icon(R.drawable.ic_shuffle,"Shuffle off",44){controller?.let{it.shuffleModeEnabled=!it.shuffleModeEnabled}}
+        repeat=icon(R.drawable.ic_repeat,"Repeat off",44){controller?.let{it.repeatMode=(it.repeatMode+1)%3}}
+        val prev=icon(R.drawable.ic_previous,"Previous",44){controller?.seekToPreviousMediaItem()}
+        val next=icon(R.drawable.ic_next,"Next",44){controller?.seekToNextMediaItem()}
+        play=icon(R.drawable.ic_play,"Play",68,true){togglePlayback()}
+        for(button in listOf(shuffle,prev,play,next,repeat)){
+            controls.addView(button)
+            if(button!=repeat)controls.addView(View(this),LinearLayout.LayoutParams(0,1,1f))
+        }
+        pane.addView(controls);gap(pane,23)
+        val q=horizontal().apply{gravity=Gravity.CENTER;contentDescription="View queue";setOnClickListener{showQueue()}}
+        q.addView(ImageView(this).apply{setImageResource(R.drawable.ic_queue);setColorFilter(ink)},LinearLayout.LayoutParams(dp(22),dp(22)))
+        gap(q,9);queueLabel=label("QUEUE",12f,ink,true).apply{letterSpacing=.14f};q.addView(queueLabel)
+        pane.addView(q,LinearLayout.LayoutParams(-1,dp(45)))
+    }
+    private fun buildMini(){
+        mini=vertical().apply{setBackgroundColor(paper)}
+        miniProgress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{
+            max=1000;progressTintList=ColorStateList.valueOf(blue);progressBackgroundTintList=ColorStateList.valueOf(rule);minimumHeight=dp(2)
+        }
+        mini.addView(miniProgress,LinearLayout.LayoutParams(-1,dp(3)))
+        val info=horizontal().apply{setPadding(0,dp(8),0,dp(5))}
+        miniArt=image(47,5);info.addView(miniArt);gap(info,12)
+        val labels=vertical()
+        miniTitle=label("Nothing playing",15f,ink,true).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END}
+        miniArtist=label("Select a track",13f,muted).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END}
+        labels.addView(miniTitle);gap(labels,4);labels.addView(miniArtist)
+        info.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
+        miniPlay=icon(R.drawable.ic_play,"Play",44){togglePlayback()};info.addView(miniPlay)
+        val open={expanded=true;applyLayout()}
+        miniArt.setOnClickListener{open()};labels.setOnClickListener{open()};info.setOnClickListener{open()}
+        mini.addView(info)
+        root.addView(mini)
+    }
+    private fun applyLayout(){
+        library.visibility=if(!wide&&expanded)View.GONE else View.VISIBLE
+        player.visibility=if(wide||expanded)View.VISIBLE else View.GONE
+        header.visibility=if(!wide&&expanded)View.GONE else View.VISIBLE
+        mini.visibility=if(wide||expanded)View.GONE else View.VISIBLE
+        currentArtwork=null;updatePlayer()
+    }
+    private fun scan(){
+        status.text="Scanning local files…"
+        MusicRepository.scan(this,true){result->runOnUiThread{
+            if(isDestroyed)return@runOnUiThread
+            result.onSuccess{snap->
+                snapshot=snap
+                if(currentList!="Everything"&&snap.lists.none{it.name==currentList})currentList=snap.lists.firstOrNull()?.name?:"Everything"
+                showLists();showTracks()
+            }.onFailure{status.text="Could not read library: ${it.message}"}
+        }}
+    }
+    private fun playlistNames():List<String> = LibraryCore.playlistNames(snapshot?.lists.orEmpty())
+    private fun choosePlaylist(name:String){
+        currentList=name
+        getPreferences(0).edit().putString("list",name).apply()
+        showLists();showTracks()
+    }
+    private fun showPlaylistPicker(){
+        val names=playlistNames()
+        AlertDialog.Builder(this).setTitle("Switch playlist")
+            .setSingleChoiceItems(names.toTypedArray(),names.indexOf(currentList)){dialog,which->
+                choosePlaylist(names[which]);dialog.dismiss()
+            }.setNegativeButton("Cancel",null).show()
+    }
+    private fun showLists(){
+        tabs.removeAllViews()
+        val names=playlistNames()
+        var selectedTab:View?=null
+        names.forEachIndexed{index,n->
+            val selected=n==currentList
+            val tab=vertical().apply{
+                gravity=Gravity.CENTER;setPadding(dp(6),0,dp(6),0)
+                background=ripple(paper,3);isFocusable=true;isSelected=selected
+                contentDescription="Playlist: $n"
+            }
+            val name=label(n,15f,if(selected)blue else ink,selected).apply{
+                gravity=Gravity.CENTER;maxLines=1;ellipsize=TextUtils.TruncateAt.END
+            }
+            // Fixed intrinsic widths avoid MATCH_PARENT text causing the first
+            // WRAP_CONTENT tab to consume the whole unbounded scroll viewport.
+            val width=maxOf(dp(64),kotlin.math.ceil(name.paint.measureText(n)).toInt()+dp(20))
+            tab.addView(name,LinearLayout.LayoutParams(-1,dp(30)))
+            tab.addView(View(this).apply{background=rounded(if(selected)blue else Color.TRANSPARENT,2)},LinearLayout.LayoutParams(-1,dp(3)))
+            tab.setOnClickListener{choosePlaylist(n)}
+            tabs.addView(tab,LinearLayout.LayoutParams(width,dp(44),1f))
+            if(selected)selectedTab=tab
+            if(index!=names.lastIndex)tabs.addView(ruleView(),LinearLayout.LayoutParams(dp(1),dp(17)))
+        }
+        selectedTab?.let{tab->tabScroll.post{
+            val left=tab.left;val right=tab.right
+            if(left<tabScroll.scrollX)tabScroll.smoothScrollTo(left,0)
+            else if(right>tabScroll.scrollX+tabScroll.width)tabScroll.smoothScrollTo(right-tabScroll.width,0)
+        }}
+    }
+    private fun showTracks(){
+        if(!::trackList.isInitialized)return
+        val snap=snapshot?:return
+        val list=snap.lists.firstOrNull{it.name==currentList}
+        val base=list?.tracks?:snap.tracks
+        val filtered=base.filter{t->
+            (!ratingFilter||(t.rating?:0)>=3)&&(!christmasFilter||t.christmas)&&(query.isBlank()||listOf(t.title,t.artist,t.album,t.path).plus(t.tags.values.flatten()).any{it.contains(query,true)})
+        }
+        visibleTracks=if(sortByTitle)filtered.sortedBy{it.title.lowercase()}else filtered
+        heroTitle.text=currentList.uppercase()
+        val total=visibleTracks.sumOf{it.durationMs.coerceAtLeast(0)}
+        heroInfo.text="${visibleTracks.size} SONGS"+if(total>0)" · ${durationLong(total)}"else""
+        val first=visibleTracks.firstOrNull()?.uri
+        if(first!=heroKey){heroKey=first;heroArt.setImageDrawable(null);if(first!=null)Artwork.load(this,first,720){bmp->if(heroKey==first&&!isDestroyed&&bmp!=null)heroArt.setImageBitmap(bmp)}}
+        val errors=list?.missing?.size?:0
+        val filters=buildList<String>{if(ratingFilter)add("★ 3+");if(christmasFilter)add("Christmas only");if(sortByTitle)add("Title order")}
+        status.text="${visibleTracks.size} songs" +(if(errors>0)" · $errors unresolved"else"")+(if(snap.errors.isNotEmpty())" · ${snap.errors.size} tag errors"else"")+(if(filters.isNotEmpty())" · "+filters.joinToString(" · ")else"")
+        adapter.notifyDataSetChanged();trackList.setSelection(0)
+    }
+    private inner class TrackAdapter:BaseAdapter(){
+        override fun getCount()=visibleTracks.size
+        override fun getItem(position:Int)=visibleTracks[position]
+        override fun getItemId(position:Int)=position.toLong()
+        private inner class Holder(val art:ImageView,val title:TextView,val detail:TextView,val time:TextView,val more:ImageButton)
+        override fun getView(position:Int,convertView:View?,parent:ViewGroup):View{
+            val row:LinearLayout;val h:Holder
+            if(convertView==null){
+                row=horizontal().apply{setPadding(dp(2),dp(5),0,dp(5));minimumHeight=dp(59);descendantFocusability=ViewGroup.FOCUS_BLOCK_DESCENDANTS}
+                val thumb=image(49,5);row.addView(thumb);gap(row,11)
+                val labels=vertical()
+                val title=label("",15f,ink,true).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END}
+                val detail=label("",13f,muted).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END}
+                labels.addView(title);gap(labels,4);labels.addView(detail)
+                row.addView(labels,LinearLayout.LayoutParams(0,-2,1f));gap(row,8)
+                val time=label("",12f,muted);row.addView(time)
+                val more=icon(R.drawable.ic_more,"Track options",36){}.apply{isFocusable=false;isFocusableInTouchMode=false}
+                row.addView(more);h=Holder(thumb,title,detail,time,more);row.tag=h
+            }else{row=convertView as LinearLayout;h=row.tag as Holder}
+            val t=getItem(position);val playing=t.uri==currentRow
+            row.background=if(playing)rounded(softBlue,5)else ripple(paper,5)
+            h.title.text=t.title;h.title.setTextColor(if(playing)blue else ink)
+            h.detail.text=t.artist+(t.rating?.let{" · ★$it"}?:"")+(if(t.christmas)" · Christmas"else"")
+            h.time.text=if(t.durationMs>0)duration(t.durationMs)else""
+            h.more.setOnClickListener{showTrackOptions(t)}
+            h.art.tag=t.uri;h.art.setImageResource(R.drawable.art_placeholder)
+            Artwork.load(this@MainActivity,t.uri,dp(100)){bmp->if(h.art.tag==t.uri&&bmp!=null)h.art.setImageBitmap(bmp)}
+            return row
+        }
+    }
+    private fun togglePlayback(){
+        controller?.let{if(it.isPlaying)it.pause()else if(it.mediaItemCount>0)it.play()else startList(false)}
+    }
+    private fun startTrack(position:Int){
+        val c=controller?:return;if(visibleTracks.isEmpty())return
+        c.setMediaItems(visibleTracks.map(MusicRepository::item),position,0L);c.prepare();c.play()
+    }
+    private fun startList(shuffled:Boolean){
+        val c=controller?:return;if(visibleTracks.isEmpty())return
+        c.shuffleModeEnabled=shuffled;startTrack(if(shuffled)visibleTracks.indices.random()else 0)
+    }
+    private fun showQueue(){
+        val c=controller?:return
+        val titles=Array(c.mediaItemCount){i->c.getMediaItemAt(i).mediaMetadata.title?.toString()?:"Track ${i+1}"}
+        AlertDialog.Builder(this).setTitle("Queue · ${titles.size} songs").setItems(titles){_,i->c.seekTo(i,0);c.play()}.setNegativeButton("Close",null).show()
+    }
+    private fun duration(ms:Long):String{val s=ms.coerceAtLeast(0)/1000;return "%d:%02d".format(s/60,s%60)}
+    private fun durationLong(ms:Long):String{val m=ms/60000;return if(m>=60)"${m/60} H ${m%60} M"else"$m MIN"}
+    private fun updatePlayer(){
+        val c=controller?:return;val md=c.mediaMetadata
+        val title=md.title?:"Nothing playing";val artist=md.artist?:"Choose a track"
+        fullTitle.text=title;fullArtist.text=artist;miniTitle.text=title;miniArtist.text=artist
+        val p=if(c.isPlaying)R.drawable.ic_pause else R.drawable.ic_play
+        for(b in listOf(play,miniPlay)){b.setImageResource(p);b.contentDescription=if(c.isPlaying)"Pause"else"Play"}
+        shuffle.setColorFilter(if(c.shuffleModeEnabled)blue else ink);shuffle.contentDescription=if(c.shuffleModeEnabled)"Shuffle on"else"Shuffle off"
+        repeat.setColorFilter(if(c.repeatMode==Player.REPEAT_MODE_OFF)ink else blue)
+        repeat.contentDescription=when(c.repeatMode){Player.REPEAT_MODE_ONE->"Repeat one";Player.REPEAT_MODE_ALL->"Repeat all";else->"Repeat off"}
+        queueLabel.text=if(c.mediaItemCount>0)"QUEUE · ${c.mediaItemCount} TRACKS" else "QUEUE"
+        val d=c.duration.coerceAtLeast(0);val progress=if(d>0)(c.currentPosition*1000/d).toInt().coerceIn(0,1000)else 0
+        if(!dragging)seek.progress=progress
+        miniProgress.progress=progress;timeCurrent.text=duration(c.currentPosition);timeTotal.text=duration(d)
+        val key=c.currentMediaItem?.mediaId
+        if(key!=currentRow){currentRow=key;if(::adapter.isInitialized)adapter.notifyDataSetChanged()}
+        if(key!=currentArtwork){
+            currentArtwork=key;art.setImageResource(R.drawable.art_placeholder);miniArt.setImageResource(R.drawable.art_placeholder)
+            if(key!=null)Artwork.load(this,key,900){bmp->if(!isDestroyed&&currentArtwork==key&&bmp!=null){art.setImageBitmap(bmp);miniArt.setImageBitmap(bmp)}}
+        }
+    }
+}

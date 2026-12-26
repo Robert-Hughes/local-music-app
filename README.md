@@ -1,0 +1,42 @@
+# Local Music App
+
+A local-first music player for Android. Kotlin, AndroidX Media3 and ExoPlayer. No streaming account, advertising, network permission or write access to the selected music library.
+
+## Features
+
+- Browse local audio and M3U/M3U8 playlists, preserving file order.
+- Read FLAC Vorbis comments including repeated custom tags; distinguish missing ratings from zero.
+- Generate Main (rating >= 3, excluding seasonal-only), All (rating >= 3) and Christmas (rating >= 3 and Christmas season) when corresponding playlist files are absent. Generated lists sort newest ADDED first. Everything includes all indexed music.
+- Search titles, artists and tags; filter by rating or season; sort by title.
+- Paper & Ink interface: warm ivory, black typography, cobalt accents, embedded album artwork, compact rows and adaptive display layout.
+- Background playback, seek, shuffle, repeat, queue, audio focus and Bluetooth media controls.
+- Android Auto media library integration with native car controls and playback resumption. On an initial install, play a track before expecting automatic playback to resume.
+- Read music from the folder chosen via Android's Storage Access Framework. Metadata and artwork caches stay in the app; refresh after library changes.
+
+## Build and run
+
+Requires JDK 17+, Android SDK platform 35 and Build Tools 35.0.0. Open in Android Studio, or from a terminal with ANDROID_HOME configured:
+
+```
+./gradlew :app:assembleDebug :app:testDebugUnitTest
+```
+
+On Windows use gradlew.bat. The debug APK is in app/build/outputs/apk/debug/. Select the directory containing your local music and playlists in the app's folder chooser. It will not change those files.
+
+A normal debug build uses the Android SDK's local debug key. To update an existing installation signed with a separate development key, set LOCALMUSIC_KEYSTORE to its local path before building. Keys should never be committed. A differently signed APK cannot update an installed app of the same application ID.
+
+## Android Auto
+
+Android Auto renders the car interface, not the phone layout. Enable its developer test mode when testing a sideloaded media app, as documented by [Android Developers](https://developer.android.com/training/cars/testing). Select Local Music in the car's launcher and play a track. Android Auto's Start music automatically setting normally resumes the last-used media app rather than choosing a fixed default app.
+
+## Tests
+
+Unit tests cover FLAC custom tags, generated list rules, playlist order, UTF-8 BOM, Windows-style paths, rejecting ambiguous matches, and stable navigation. Test phone and car behaviour while parked, including background controls and playback resumption. v0.3.1 was tested with the official Android Auto Desktop Head Unit: all four tabs, album artwork, track selection, playlist queue and automatic playback after reconnecting. Other head units and cold-start resumption still need further testing.
+
+## Roadmap
+
+Additional metadata formats, testing on more Android devices and future desktop support.
+
+## Licence
+
+MIT.

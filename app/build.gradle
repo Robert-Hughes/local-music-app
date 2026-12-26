@@ -1,0 +1,27 @@
+plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
+android {
+ namespace 'uk.rob.localmusic'
+ compileSdk 35
+ defaultConfig {
+  applicationId 'uk.rob.localmusic'
+  minSdk 28
+  targetSdk 35
+  versionCode 5
+  versionName '0.3.1'
+  testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+ }
+ // Optional external development key, never stored in this repository.
+ signingConfigs {
+  debug {
+   def keyPath = System.getenv('LOCALMUSIC_KEYSTORE')
+   if (keyPath) { storeFile file(keyPath) }
+  }
+ }
+ compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+ kotlinOptions { jvmTarget = '17' }
+}
+dependencies {
+ implementation 'androidx.media3:media3-exoplayer:1.6.1'
+ implementation 'androidx.media3:media3-session:1.6.1'
+ testImplementation 'junit:junit:4.13.2'
+}
