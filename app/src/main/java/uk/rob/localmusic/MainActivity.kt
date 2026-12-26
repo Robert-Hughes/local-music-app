@@ -43,7 +43,6 @@ class MainActivity:Activity(){
     private var query=""
     private var ratingFilter=false
     private var christmasFilter=false
-    private var sortByTitle=false
     private var searchOpen=false
     private var expanded=false
     private var wide=false
@@ -112,7 +111,7 @@ class MainActivity:Activity(){
         libraryMode=state?.getBoolean("libraryMode")?:getPreferences(0).getBoolean("library_view",currentList=="Everything")
         if(currentList=="Everything" && !getPreferences(0).contains("library_view"))currentList="Main"
         query=state?.getString("query")?:"";searchOpen=state?.getBoolean("search")?:false
-        ratingFilter=state?.getBoolean("rating")?:false;christmasFilter=state?.getBoolean("christmas")?:false;sortByTitle=state?.getBoolean("sort")?:false
+        ratingFilter=state?.getBoolean("rating")?:false;christmasFilter=state?.getBoolean("christmas")?:false
         expanded=state?.getBoolean("expanded")?:false
         createUi()
         showLists()
@@ -122,7 +121,7 @@ class MainActivity:Activity(){
     override fun onSaveInstanceState(out:Bundle){
         super.onSaveInstanceState(out)
         out.putString("list",currentList);out.putString("query",query);out.putBoolean("libraryMode",libraryMode)
-        out.putBoolean("rating",ratingFilter);out.putBoolean("christmas",christmasFilter);out.putBoolean("sort",sortByTitle);out.putBoolean("expanded",expanded);out.putBoolean("search",searchOpen)
+        out.putBoolean("rating",ratingFilter);out.putBoolean("christmas",christmasFilter);out.putBoolean("expanded",expanded);out.putBoolean("search",searchOpen)
     }
     @Deprecated("Back handling for compatibility")
     override fun onBackPressed(){
@@ -255,19 +254,20 @@ class MainActivity:Activity(){
         trackFrame=FrameLayout(this)
         trackList.setPadding(0,0,dp(26),0)
         trackFrame.addView(trackList,FrameLayout.LayoutParams(-1,-1))
-        fastPreview=label("",25f,Color.WHITE,true,true).apply{
-            gravity=Gravity.CENTER;background=rounded(blue,12);visibility=View.GONE
+        fastPreview=label("",16f,Color.WHITE,true).apply{
+            gravity=Gravity.CENTER;background=rounded(blue,10);visibility=View.GONE
+            minWidth=dp(94);setPadding(dp(10),0,dp(10),0);isSingleLine=true
             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        trackFrame.addView(fastPreview,FrameLayout.LayoutParams(dp(56),dp(56),Gravity.TOP or Gravity.RIGHT).apply{rightMargin=dp(30)})
+        trackFrame.addView(fastPreview,FrameLayout.LayoutParams(-2,dp(44),Gravity.TOP or Gravity.RIGHT).apply{rightMargin=dp(30)})
         fastRail=FastScrollRail(this,blue,rule){fraction,active,y->
             if(active){
                 val index=LibraryCore.fastScrollIndex(visibleTracks.size,fraction)
                 if(index>=0){
                     trackList.setSelection(index)
-                    fastPreview.text=LibraryCore.scrollLetter(visibleTracks[index].title)
+                    fastPreview.text=LibraryCore.scrollPosition(index,visibleTracks.size)
                     val lp=fastPreview.layoutParams as FrameLayout.LayoutParams
-                    lp.topMargin=(y-dp(28)).coerceIn(0,(trackFrame.height-dp(56)).coerceAtLeast(0))
+                    lp.topMargin=(y-dp(22)).coerceIn(0,(trackFrame.height-dp(44)).coerceAtLeast(0))
                     fastPreview.layoutParams=lp;fastPreview.visibility=View.VISIBLE
                 }
             }else fastPreview.visibility=View.GONE
@@ -303,7 +303,6 @@ class MainActivity:Activity(){
             menu.add(0,1,0,"Choose Music folder");menu.add(0,2,0,"Refresh library")
             menu.add(0,3,0,"Rated 3 or above").setCheckable(true).isChecked=ratingFilter
             menu.add(0,4,0,"Christmas tracks only").setCheckable(true).isChecked=christmasFilter
-            menu.add(0,5,0,"Sort by title").setCheckable(true).isChecked=sortByTitle
             menu.add(0,6,0,"View queue")
             menu.add(0,7,0,"Switch playlist")
             setOnMenuItemClickListener{item->when(item.itemId){
@@ -311,7 +310,6 @@ class MainActivity:Activity(){
                 2->{Artwork.clear();heroKey=null;scan()}
                 3->{ratingFilter=!ratingFilter;showTracks()}
                 4->{christmasFilter=!christmasFilter;showTracks()}
-                5->{sortByTitle=!sortByTitle;showTracks()}
                 6->showQueue()
                 7->showPlaylistPicker()
             };true};show()
@@ -475,7 +473,7 @@ class MainActivity:Activity(){
         val filtered=base.filter{t->
             (!ratingFilter||(t.rating?:0)>=3)&&(!christmasFilter||t.christmas)&&(query.isBlank()||listOf(t.title,t.artist,t.album,t.path).plus(t.tags.values.flatten()).any{it.contains(query,true)})
         }
-        visibleTracks=if(sortByTitle)filtered.sortedBy{it.title.lowercase()}else filtered
+        visibleTracks=filtered
         librarySummary.text="${snap.tracks.size} indexed tracks · Includes unrated and rating 0"
         heroTitle.text=currentList.uppercase()
         val total=visibleTracks.sumOf{it.durationMs.coerceAtLeast(0)}
@@ -483,7 +481,7 @@ class MainActivity:Activity(){
         val first=visibleTracks.firstOrNull()?.uri
         if(!libraryMode && first!=heroKey){heroKey=first;heroArt.setImageDrawable(null);if(first!=null)Artwork.load(this,first,720){bmp->if(heroKey==first&&!isDestroyed&&bmp!=null)heroArt.setImageBitmap(bmp)}}
         val errors=list?.missing?.size?:0
-        val filters=buildList<String>{if(ratingFilter)add("★ 3+");if(christmasFilter)add("Christmas only");if(sortByTitle)add("Title order")}
+        val filters=buildList<String>{if(ratingFilter)add("★ 3+");if(christmasFilter)add("Christmas only")}
         status.text="${visibleTracks.size} songs" +(if(errors>0)" · $errors unresolved"else"")+(if(snap.errors.isNotEmpty())" · ${snap.errors.size} tag errors"else"")+(if(filters.isNotEmpty())" · "+filters.joinToString(" · ")else"")
         adapter.notifyDataSetChanged();trackList.setSelection(0);fastPreview.visibility=View.GONE
     }

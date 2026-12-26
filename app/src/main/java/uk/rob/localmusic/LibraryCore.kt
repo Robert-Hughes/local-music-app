@@ -105,8 +105,8 @@ object LibraryCore {
     // Fast scrolling is proportional to the existing order, not alphabetical sections.
     fun fastScrollIndex(size:Int,fraction:Float):Int =
         if(size<=0)-1 else kotlin.math.round(fraction.coerceIn(0f,1f)*(size-1)).toInt()
-    fun scrollLetter(title:String):String =
-        title.trimStart().firstOrNull()?.let{if(it.isLetter())it.toString().uppercase(Locale.ROOT) else "#"}?:"#"
+    fun scrollPosition(index:Int,size:Int):String =
+        if(index in 0 until size)"${index+1}/$size" else ""
 
     fun generated(tracks: List<Track>): List<MusicList> {
         val rated = tracks.filter { (it.rating ?: -1) >= 3 }.sortedWith(compareByDescending<Track> { it.added }.thenBy { it.path.lowercase(Locale.ROOT) })

@@ -20,14 +20,15 @@ class LibraryCoreTest {
         assertEquals(listOf("Main","All","Christmas","Everything"),
             LibraryCore.playlistNames(listOf(MusicList("Everything",listOf(c)))))
     }
-    @Test fun fastScrollPreservesOrderAndShowsCurrentTitleInitial() {
+    @Test fun fastScrollPreservesOrderAndShowsCurrentPosition() {
         assertEquals(-1,LibraryCore.fastScrollIndex(0,0.5f))
         assertEquals(0,LibraryCore.fastScrollIndex(100,0f))
         assertEquals(50,LibraryCore.fastScrollIndex(101,0.5f))
         assertEquals(99,LibraryCore.fastScrollIndex(100,1f))
-        assertEquals("B",LibraryCore.scrollLetter(" beta"))
-        assertEquals("#",LibraryCore.scrollLetter("2000 Miles"))
-        assertEquals("Ä",LibraryCore.scrollLetter("ärger"))
+        assertEquals("721/981",LibraryCore.scrollPosition(720,981))
+        assertEquals("1/1060",LibraryCore.scrollPosition(0,1060))
+        assertEquals("981/981",LibraryCore.scrollPosition(980,981))
+        assertEquals("",LibraryCore.scrollPosition(-1,0))
     }
     @Test fun generatedPlaylistsRespectRules() {
         val lists=LibraryCore.generated(listOf(a,b,c)).associateBy{it.name}
