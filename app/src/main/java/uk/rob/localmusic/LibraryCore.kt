@@ -97,10 +97,16 @@ object LibraryCore {
         val builtIn = listOf("Main", "All", "Christmas")
         val names = builtIn.map { name -> lists.firstOrNull { it.name.equals(name,true) }?.name ?: name }
         val extra = lists.map { it.name }.filter { n ->
-            builtIn.none { it.equals(n,true) } && !n.equals("Everything",true)
+            builtIn.none { it.equals(n,true) }
         }.distinctBy { it.lowercase(Locale.ROOT) }.sortedBy { it.lowercase(Locale.ROOT) }
-        return names + extra + "Everything"
+        return names + extra
     }
+
+    // Fast scrolling is proportional to the existing order, not alphabetical sections.
+    fun fastScrollIndex(size:Int,fraction:Float):Int =
+        if(size<=0)-1 else kotlin.math.round(fraction.coerceIn(0f,1f)*(size-1)).toInt()
+    fun scrollLetter(title:String):String =
+        title.trimStart().firstOrNull()?.let{if(it.isLetter())it.toString().uppercase(Locale.ROOT) else "#"}?:"#"
 
     fun generated(tracks: List<Track>): List<MusicList> {
         val rated = tracks.filter { (it.rating ?: -1) >= 3 }.sortedWith(compareByDescending<Track> { it.added }.thenBy { it.path.lowercase(Locale.ROOT) })

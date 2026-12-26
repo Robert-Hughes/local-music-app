@@ -12,9 +12,22 @@ class LibraryCoreTest {
     private val b = Track("Artist/Beta.flac","b",mapOf("RATING" to listOf("4"),"ADDED" to listOf("2026-12-17T10:00:02Z"),"SEASON" to listOf("Christmas"),"SEASONAL_ONLY" to listOf("1")))
     private val c = Track("Other/Beta.flac","c",mapOf("RATING" to listOf("0")))
     @Test fun playlistNavigationAlwaysIncludesBuiltInsAndCustomLists() {
-        assertEquals(listOf("Main","All","Christmas","Everything"),LibraryCore.playlistNames(emptyList()))
-        assertEquals(listOf("Main","All","Christmas","Driving","Workout","Everything"),
+        assertEquals(listOf("Main","All","Christmas"),LibraryCore.playlistNames(emptyList()))
+        assertEquals(listOf("Main","All","Christmas","Driving","Workout"),
             LibraryCore.playlistNames(listOf(MusicList("Workout",listOf(a)),MusicList("Driving",listOf(b)),MusicList("Main",listOf(a)))))
+    }
+    @Test fun realPlaylistNamedEverythingIsNotSilentlyRemoved() {
+        assertEquals(listOf("Main","All","Christmas","Everything"),
+            LibraryCore.playlistNames(listOf(MusicList("Everything",listOf(c)))))
+    }
+    @Test fun fastScrollPreservesOrderAndShowsCurrentTitleInitial() {
+        assertEquals(-1,LibraryCore.fastScrollIndex(0,0.5f))
+        assertEquals(0,LibraryCore.fastScrollIndex(100,0f))
+        assertEquals(50,LibraryCore.fastScrollIndex(101,0.5f))
+        assertEquals(99,LibraryCore.fastScrollIndex(100,1f))
+        assertEquals("B",LibraryCore.scrollLetter(" beta"))
+        assertEquals("#",LibraryCore.scrollLetter("2000 Miles"))
+        assertEquals("Ä",LibraryCore.scrollLetter("ärger"))
     }
     @Test fun generatedPlaylistsRespectRules() {
         val lists=LibraryCore.generated(listOf(a,b,c)).associateBy{it.name}

@@ -6,9 +6,9 @@ A local-first music player for Android. Kotlin, AndroidX Media3 and ExoPlayer. N
 
 - Browse local audio and M3U/M3U8 playlists, preserving file order.
 - Read FLAC Vorbis comments including repeated custom tags; distinguish missing ratings from zero.
-- Generate Main (rating >= 3, excluding seasonal-only), All (rating >= 3) and Christmas (rating >= 3 and Christmas season) when corresponding playlist files are absent. Generated lists sort newest ADDED first. Everything includes all indexed music.
+- Generate Main (rating >= 3, excluding seasonal-only), All (rating >= 3) and Christmas (rating >= 3 and Christmas season) when corresponding playlist files are absent. Generated lists sort newest ADDED first. The separate Library view includes all indexed music, including unrated and rating-0 songs.
 - Search titles, artists and tags; filter by rating or season; sort by title.
-- Paper & Ink interface: warm ivory, black typography, cobalt accents, embedded album artwork, compact rows and adaptive display layout.
+- Paper & Ink interface: warm ivory, black typography, cobalt accents, embedded album artwork, compact rows, adaptive display layout, dedicated Library/Playlists navigation and a draggable fast-scroll thumb with current-title letter preview.
 - Background playback, seek, shuffle, repeat, queue, audio focus and Bluetooth media controls.
 - Android Auto media library integration with native car controls and playback resumption. On an initial install, play a track before expecting automatic playback to resume.
 - Read music from the folder chosen via Android's Storage Access Framework. Metadata and artwork caches stay in the app; refresh after library changes.

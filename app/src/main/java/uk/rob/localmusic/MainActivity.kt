@@ -38,6 +38,7 @@ class MainActivity:Activity(){
     private var controllerFuture:ListenableFuture<MediaController>?=null
     private var snapshot:Snapshot?=null
     private var currentList="Main"
+    private var libraryMode=false
     private var visibleTracks:List<Track> = emptyList()
     private var query=""
     private var ratingFilter=false
@@ -59,6 +60,15 @@ class MainActivity:Activity(){
     private lateinit var status:TextView
     private lateinit var tabs:LinearLayout
     private lateinit var tabScroll:HorizontalScrollView
+    private lateinit var sectionTitle:TextView
+    private lateinit var playlistsNav:TextView
+    private lateinit var libraryNav:TextView
+    private lateinit var playlistHero:FrameLayout
+    private lateinit var playlistActions:LinearLayout
+    private lateinit var librarySummary:TextView
+    private lateinit var fastRail:FastScrollRail
+    private lateinit var fastPreview:TextView
+    private lateinit var trackFrame:FrameLayout
     private lateinit var trackList:ListView
     private lateinit var heroArt:ImageView
     private lateinit var heroTitle:TextView
@@ -99,6 +109,8 @@ class MainActivity:Activity(){
     override fun onCreate(state:Bundle?){
         super.onCreate(state)
         currentList=state?.getString("list")?:getPreferences(0).getString("list","Main")?:"Main"
+        libraryMode=state?.getBoolean("libraryMode")?:getPreferences(0).getBoolean("library_view",currentList=="Everything")
+        if(currentList=="Everything" && !getPreferences(0).contains("library_view"))currentList="Main"
         query=state?.getString("query")?:"";searchOpen=state?.getBoolean("search")?:false
         ratingFilter=state?.getBoolean("rating")?:false;christmasFilter=state?.getBoolean("christmas")?:false;sortByTitle=state?.getBoolean("sort")?:false
         expanded=state?.getBoolean("expanded")?:false
@@ -109,12 +121,12 @@ class MainActivity:Activity(){
     }
     override fun onSaveInstanceState(out:Bundle){
         super.onSaveInstanceState(out)
-        out.putString("list",currentList);out.putString("query",query)
+        out.putString("list",currentList);out.putString("query",query);out.putBoolean("libraryMode",libraryMode)
         out.putBoolean("rating",ratingFilter);out.putBoolean("christmas",christmasFilter);out.putBoolean("sort",sortByTitle);out.putBoolean("expanded",expanded);out.putBoolean("search",searchOpen)
     }
     @Deprecated("Back handling for compatibility")
     override fun onBackPressed(){
-        if(expanded&&!wide){expanded=false;applyLayout()}else if(searchOpen){toggleSearch(false)}else super.onBackPressed()
+        if(expanded&&!wide){expanded=false;applyLayout()}else if(searchOpen){toggleSearch(false)}else if(libraryMode){setLibraryMode(false)}else super.onBackPressed()
     }
     override fun onStart(){
         super.onStart()
@@ -190,8 +202,17 @@ class MainActivity:Activity(){
         root.addView(body,LinearLayout.LayoutParams(-1,0,1f))
         library=vertical()
         body.addView(library,if(wide)LinearLayout.LayoutParams(0,-1,1.15f)else LinearLayout.LayoutParams(-1,0,1f))
-        library.addView(label("MUSIC LIBRARY",34f,ink,true,true).apply{letterSpacing=-.025f})
-        gap(library,10)
+        val nav=horizontal().apply{background=rounded(rule,24);setPadding(dp(3),dp(3),dp(3),dp(3))}
+        fun navButton(title:String,action:()->Unit)=label(title,15f,ink,true).apply{
+            gravity=Gravity.CENTER;isFocusable=true;setOnClickListener{action()}
+        }
+        playlistsNav=navButton("Playlists"){setLibraryMode(false)}
+        libraryNav=navButton("Library"){setLibraryMode(true)}
+        nav.addView(playlistsNav,LinearLayout.LayoutParams(0,dp(38),1f))
+        nav.addView(libraryNav,LinearLayout.LayoutParams(0,dp(38),1f))
+        library.addView(nav,LinearLayout.LayoutParams(-1,-2));gap(library,11)
+        sectionTitle=label("PLAYLISTS",34f,ink,true,true).apply{letterSpacing=-.025f}
+        library.addView(sectionTitle);gap(library,8)
         tabScroll=HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=true;isFillViewport=true;overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS}
         tabs=horizontal();tabScroll.addView(tabs,FrameLayout.LayoutParams(-2,-2));library.addView(tabScroll,LinearLayout.LayoutParams(-1,-2))
         gap(library,12)
@@ -205,7 +226,10 @@ class MainActivity:Activity(){
             })
         }
         library.addView(searchBox,LinearLayout.LayoutParams(-1,dp(46)).apply{bottomMargin=dp(8)})
+        librarySummary=label("All indexed tracks",14f,muted).apply{visibility=View.GONE;setPadding(0,0,0,dp(10))}
+        library.addView(librarySummary)
         val hero=FrameLayout(this).apply{background=rounded(Color.rgb(49,69,111),6);clipToOutline=true}
+        playlistHero=hero
         heroArt=ImageView(this).apply{scaleType=ImageView.ScaleType.CENTER_CROP}
         hero.addView(heroArt,FrameLayout.LayoutParams(-1,-1))
         hero.addView(View(this).apply{background=GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,intArrayOf(0xD9001028.toInt(),0x600D172D,0x15000000))},FrameLayout.LayoutParams(-1,-1))
@@ -220,6 +244,7 @@ class MainActivity:Activity(){
         hero.addView(heroContent,FrameLayout.LayoutParams(-1,-1))
         library.addView(hero,LinearLayout.LayoutParams(-1,dp(115)));gap(library,11)
         val actions=horizontal()
+        playlistActions=actions
         actions.addView(actionButton("PLAY",R.drawable.ic_play,true){startList(false)},LinearLayout.LayoutParams(0,dp(43),1f));gap(actions,8)
         actions.addView(actionButton("SHUFFLE",R.drawable.ic_shuffle){startList(true)},LinearLayout.LayoutParams(0,dp(43),1f))
         library.addView(actions);gap(library,6)
@@ -227,7 +252,37 @@ class MainActivity:Activity(){
         library.addView(status);gap(library,6)
         trackList=ListView(this).apply{divider=null;dividerHeight=0;isVerticalScrollBarEnabled=false;clipToPadding=false;selector=rounded(Color.TRANSPARENT)}
         adapter=TrackAdapter();trackList.adapter=adapter
-        library.addView(trackList,LinearLayout.LayoutParams(-1,0,1f))
+        trackFrame=FrameLayout(this)
+        trackList.setPadding(0,0,dp(26),0)
+        trackFrame.addView(trackList,FrameLayout.LayoutParams(-1,-1))
+        fastPreview=label("",25f,Color.WHITE,true,true).apply{
+            gravity=Gravity.CENTER;background=rounded(blue,12);visibility=View.GONE
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        trackFrame.addView(fastPreview,FrameLayout.LayoutParams(dp(56),dp(56),Gravity.TOP or Gravity.RIGHT).apply{rightMargin=dp(30)})
+        fastRail=FastScrollRail(this,blue,rule){fraction,active,y->
+            if(active){
+                val index=LibraryCore.fastScrollIndex(visibleTracks.size,fraction)
+                if(index>=0){
+                    trackList.setSelection(index)
+                    fastPreview.text=LibraryCore.scrollLetter(visibleTracks[index].title)
+                    val lp=fastPreview.layoutParams as FrameLayout.LayoutParams
+                    lp.topMargin=(y-dp(28)).coerceIn(0,(trackFrame.height-dp(56)).coerceAtLeast(0))
+                    fastPreview.layoutParams=lp;fastPreview.visibility=View.VISIBLE
+                }
+            }else fastPreview.visibility=View.GONE
+        }
+        trackFrame.addView(fastRail,FrameLayout.LayoutParams(dp(26),-1,Gravity.RIGHT))
+        trackList.setOnScrollListener(object:AbsListView.OnScrollListener{
+            override fun onScrollStateChanged(view:AbsListView?,state:Int){}
+            override fun onScroll(view:AbsListView?,first:Int,visible:Int,total:Int){
+                if(!fastRail.isDragging){
+                    val maxFirst=(total-visible).coerceAtLeast(1)
+                    fastRail.update(first.toFloat()/maxFirst,if(total>0)visible.toFloat()/total else 1f,total>visible)
+                }
+            }
+        })
+        library.addView(trackFrame,LinearLayout.LayoutParams(-1,0,1f))
         trackList.setOnItemClickListener{_,_,position,_->startTrack(position)}
         trackList.setOnItemLongClickListener{_,_,position,_->visibleTracks.getOrNull(position)?.let{showTrackOptions(it)};true}
         if(wide)gap(body,18)
@@ -349,16 +404,20 @@ class MainActivity:Activity(){
             if(isDestroyed)return@runOnUiThread
             result.onSuccess{snap->
                 snapshot=snap
-                if(currentList!="Everything"&&snap.lists.none{it.name==currentList})currentList=snap.lists.firstOrNull()?.name?:"Everything"
+                if(snap.lists.none{it.name==currentList})currentList=LibraryCore.playlistNames(snap.lists).firstOrNull()?:"Main"
                 showLists();showTracks()
             }.onFailure{status.text="Could not read library: ${it.message}"}
         }}
     }
     private fun playlistNames():List<String> = LibraryCore.playlistNames(snapshot?.lists.orEmpty())
+    private fun setLibraryMode(enabled:Boolean){
+        libraryMode=enabled
+        getPreferences(0).edit().putBoolean("library_view",enabled).putString("list",currentList).apply()
+        showLists();showTracks()
+    }
     private fun choosePlaylist(name:String){
         currentList=name
-        getPreferences(0).edit().putString("list",name).apply()
-        showLists();showTracks()
+        setLibraryMode(false)
     }
     private fun showPlaylistPicker(){
         val names=playlistNames()
@@ -368,6 +427,17 @@ class MainActivity:Activity(){
             }.setNegativeButton("Cancel",null).show()
     }
     private fun showLists(){
+        sectionTitle.text=if(libraryMode)"LIBRARY" else "PLAYLISTS"
+        fun updateNav(button:TextView,selected:Boolean){
+            button.background=ripple(if(selected)blue else rule,21)
+            button.setTextColor(if(selected)Color.WHITE else ink)
+            button.isSelected=selected
+        }
+        updateNav(playlistsNav,!libraryMode);updateNav(libraryNav,libraryMode)
+        tabScroll.visibility=if(libraryMode)View.GONE else View.VISIBLE
+        playlistHero.visibility=if(libraryMode)View.GONE else View.VISIBLE
+        playlistActions.visibility=if(libraryMode)View.GONE else View.VISIBLE
+        librarySummary.visibility=if(libraryMode)View.VISIBLE else View.GONE
         tabs.removeAllViews()
         val names=playlistNames()
         var selectedTab:View?=null
@@ -400,21 +470,22 @@ class MainActivity:Activity(){
     private fun showTracks(){
         if(!::trackList.isInitialized)return
         val snap=snapshot?:return
-        val list=snap.lists.firstOrNull{it.name==currentList}
-        val base=list?.tracks?:snap.tracks
+        val list=if(libraryMode)null else snap.lists.firstOrNull{it.name==currentList}
+        val base=if(libraryMode)snap.tracks else list?.tracks.orEmpty()
         val filtered=base.filter{t->
             (!ratingFilter||(t.rating?:0)>=3)&&(!christmasFilter||t.christmas)&&(query.isBlank()||listOf(t.title,t.artist,t.album,t.path).plus(t.tags.values.flatten()).any{it.contains(query,true)})
         }
         visibleTracks=if(sortByTitle)filtered.sortedBy{it.title.lowercase()}else filtered
+        librarySummary.text="${snap.tracks.size} indexed tracks · Includes unrated and rating 0"
         heroTitle.text=currentList.uppercase()
         val total=visibleTracks.sumOf{it.durationMs.coerceAtLeast(0)}
         heroInfo.text="${visibleTracks.size} SONGS"+if(total>0)" · ${durationLong(total)}"else""
         val first=visibleTracks.firstOrNull()?.uri
-        if(first!=heroKey){heroKey=first;heroArt.setImageDrawable(null);if(first!=null)Artwork.load(this,first,720){bmp->if(heroKey==first&&!isDestroyed&&bmp!=null)heroArt.setImageBitmap(bmp)}}
+        if(!libraryMode && first!=heroKey){heroKey=first;heroArt.setImageDrawable(null);if(first!=null)Artwork.load(this,first,720){bmp->if(heroKey==first&&!isDestroyed&&bmp!=null)heroArt.setImageBitmap(bmp)}}
         val errors=list?.missing?.size?:0
         val filters=buildList<String>{if(ratingFilter)add("★ 3+");if(christmasFilter)add("Christmas only");if(sortByTitle)add("Title order")}
         status.text="${visibleTracks.size} songs" +(if(errors>0)" · $errors unresolved"else"")+(if(snap.errors.isNotEmpty())" · ${snap.errors.size} tag errors"else"")+(if(filters.isNotEmpty())" · "+filters.joinToString(" · ")else"")
-        adapter.notifyDataSetChanged();trackList.setSelection(0)
+        adapter.notifyDataSetChanged();trackList.setSelection(0);fastPreview.visibility=View.GONE
     }
     private inner class TrackAdapter:BaseAdapter(){
         override fun getCount()=visibleTracks.size
