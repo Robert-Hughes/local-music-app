@@ -37,6 +37,8 @@ class MainActivity:Activity(){
     private var controller:MediaController?=null
     private var controllerFuture:ListenableFuture<MediaController>?=null
     private var snapshot:Snapshot?=null
+    private var refreshing=false
+    private var scanToken=0
     private var currentList="Main"
     private var libraryMode=false
     private var visibleTracks:List<Track> = emptyList()
@@ -102,7 +104,7 @@ class MainActivity:Activity(){
         val uri=data?.data?:return
         try{
             contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            MusicRepository.setRoot(this,uri);Artwork.clear();heroKey=null;scan()
+            MusicRepository.setRoot(this,uri);Artwork.clear();heroKey=null;snapshot=null;visibleTracks=emptyList();adapter.notifyDataSetChanged();scan(true)
         }catch(e:Exception){status.text="Could not open folder: ${e.message}"}
     }
     override fun onCreate(state:Bundle?){
@@ -307,7 +309,7 @@ class MainActivity:Activity(){
             menu.add(0,7,0,"Switch playlist")
             setOnMenuItemClickListener{item->when(item.itemId){
                 1->chooseFolder()
-                2->{Artwork.clear();heroKey=null;scan()}
+                2->{Artwork.clear();heroKey=null;scan(true)}
                 3->{ratingFilter=!ratingFilter;showTracks()}
                 4->{christmasFilter=!christmasFilter;showTracks()}
                 6->showQueue()
@@ -396,15 +398,30 @@ class MainActivity:Activity(){
         mini.visibility=if(wide||expanded)View.GONE else View.VISIBLE
         currentArtwork=null;updatePlayer()
     }
-    private fun scan(){
-        status.text="Scanning local files…"
-        MusicRepository.scan(this,true){result->runOnUiThread{
-            if(isDestroyed)return@runOnUiThread
+    private fun scan(force:Boolean=false){
+        val token=++scanToken
+        val started=android.os.SystemClock.elapsedRealtime()
+        refreshing=true
+        status.text=if(snapshot==null)"Loading local library…" else "Checking for changes…"
+        fun apply(snap:Snapshot, preserveScroll:Boolean) {
+            val changed=snapshot!=snap
+            snapshot=snap
+            if(snap.lists.none{it.name==currentList})currentList=LibraryCore.playlistNames(snap.lists).firstOrNull()?:"Main"
+            if(changed)showLists()
+            showTracks(!preserveScroll)
+        }
+        MusicRepository.scan(this){result->runOnUiThread{
+            if(isDestroyed||token!=scanToken)return@runOnUiThread
             result.onSuccess{snap->
-                snapshot=snap
-                if(snap.lists.none{it.name==currentList})currentList=LibraryCore.playlistNames(snap.lists).firstOrNull()?:"Main"
-                showLists();showTracks()
-            }.onFailure{status.text="Could not read library: ${it.message}"}
+                apply(snap,snapshot!=null)
+                android.util.Log.i("LocalMusicStartup","Library populated in " + (android.os.SystemClock.elapsedRealtime()-started) + " ms; " + visibleTracks.size + " songs")
+                MusicRepository.refresh(this,force){updated->runOnUiThread{
+                    if(isDestroyed||token!=scanToken)return@runOnUiThread
+                    refreshing=false
+                    updated.onSuccess{apply(it,true)}
+                        .onFailure{status.text="Showing saved library · Refresh failed"}
+                }}
+            }.onFailure{refreshing=false;status.text="Could not read library: ${it.message}"}
         }}
     }
     private fun playlistNames():List<String> = LibraryCore.playlistNames(snapshot?.lists.orEmpty())
@@ -465,9 +482,12 @@ class MainActivity:Activity(){
             else if(right>tabScroll.scrollX+tabScroll.width)tabScroll.smoothScrollTo(right-tabScroll.width,0)
         }}
     }
-    private fun showTracks(){
+    private fun showTracks(resetScroll:Boolean=true){
         if(!::trackList.isInitialized)return
         val snap=snapshot?:return
+        val priorIndex=trackList.firstVisiblePosition
+        val priorUri=visibleTracks.getOrNull(priorIndex)?.uri
+        val priorTop=trackList.getChildAt(0)?.top?:0
         val list=if(libraryMode)null else snap.lists.firstOrNull{it.name==currentList}
         val base=if(libraryMode)snap.tracks else list?.tracks.orEmpty()
         val filtered=base.filter{t->
@@ -483,7 +503,14 @@ class MainActivity:Activity(){
         val errors=list?.missing?.size?:0
         val filters=buildList<String>{if(ratingFilter)add("★ 3+");if(christmasFilter)add("Christmas only")}
         status.text="${visibleTracks.size} songs" +(if(errors>0)" · $errors unresolved"else"")+(if(snap.errors.isNotEmpty())" · ${snap.errors.size} tag errors"else"")+(if(filters.isNotEmpty())" · "+filters.joinToString(" · ")else"")
-        adapter.notifyDataSetChanged();trackList.setSelection(0);fastPreview.visibility=View.GONE
+        if(refreshing)status.append(" · Checking for changes…")
+        adapter.notifyDataSetChanged()
+        if(resetScroll)trackList.setSelection(0)
+        else if(visibleTracks.isNotEmpty()){
+            val next=visibleTracks.indexOfFirst{it.uri==priorUri}.let{if(it<0)priorIndex.coerceIn(0,visibleTracks.lastIndex)else it}
+            trackList.setSelectionFromTop(next,priorTop)
+        }
+        fastPreview.visibility=View.GONE
     }
     private inner class TrackAdapter:BaseAdapter(){
         override fun getCount()=visibleTracks.size

@@ -11,7 +11,7 @@ A local-first music player for Android. Kotlin, AndroidX Media3 and ExoPlayer. N
 - Paper & Ink interface: warm ivory, black typography, cobalt accents, embedded album artwork, compact rows, adaptive display layout, dedicated Library/Playlists navigation and a draggable fast-scroll thumb with current-position/total preview.
 - Background playback, seek, shuffle, repeat, queue, audio focus and Bluetooth media controls.
 - Android Auto media library integration with native car controls and playback resumption. On an initial install, play a track before expecting automatic playback to resume.
-- Read music from the folder chosen via Android's Storage Access Framework. Metadata and artwork caches stay in the app; refresh after library changes.
+- Read music from the folder chosen via Android's Storage Access Framework. The last complete library snapshot (tracks, tags and ordered playlists) is loaded from private, non-backed-up storage at startup. A background scan revalidates additions/removals/changes; the first launch without a snapshot scans as usual. The Refresh library menu forces revalidation. Metadata and artwork caches remain local; changing the chosen folder invalidates the old snapshot.
 
 ## Build and run
 
@@ -31,7 +31,7 @@ Android Auto renders the car interface, not the phone layout. Enable its develop
 
 ## Tests
 
-Unit tests cover FLAC custom tags, generated list rules, playlist order, UTF-8 BOM, Windows-style paths, rejecting ambiguous matches, and stable navigation. Test phone and car behaviour while parked, including background controls and playback resumption. v0.3.1 was tested with the official Android Auto Desktop Head Unit: all four tabs, album artwork, track selection, playlist queue and automatic playback after reconnecting. Other head units and cold-start resumption still need further testing.
+Unit tests cover FLAC custom tags, generated list rules, playlist order, UTF-8 BOM, Windows-style paths, rejecting ambiguous matches, stable navigation, and versioned snapshot round-tripping, root mismatch and corruption handling. Test phone and car behaviour while parked, including background controls and playback resumption. v0.3.1 was tested with the official Android Auto Desktop Head Unit: all four tabs, album artwork, track selection, playlist queue and automatic playback after reconnecting. Other head units and cold-start resumption still need further testing.
 
 ## Roadmap
 

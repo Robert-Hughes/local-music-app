@@ -4,6 +4,9 @@ import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.os.SystemClock
+import android.util.AtomicFile
+import android.util.Log
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import org.json.JSONObject
@@ -17,22 +20,94 @@ data class Snapshot(val tracks: List<Track>, val lists: List<MusicList>, val err
 
 object MusicRepository {
     private val executor = Executors.newSingleThreadExecutor()
+    private val readers = Executors.newSingleThreadExecutor()
+    private val stateLock = Any()
     @Volatile var snapshot: Snapshot? = null
         private set
+    @Volatile private var snapshotRoot: String? = null
+    private var lastFreshRoot: String? = null
+    private var lastFreshAt = -60_000L
     fun root(ctx: Context): Uri? = ctx.getSharedPreferences("library",0).getString("root",null)?.let(Uri::parse)
-    fun setRoot(ctx: Context, uri: Uri) {
+    fun setRoot(ctx: Context, uri: Uri) = synchronized(stateLock) {
         ctx.getSharedPreferences("library",0).edit().putString("root",uri.toString()).apply()
-        snapshot = null
+        snapshot = null; snapshotRoot = null; lastFreshRoot = null
     }
+    private fun current(tree: Uri): Snapshot? = synchronized(stateLock) {
+        snapshot.takeIf { snapshotRoot == tree.toString() }
+    }
+    private fun publish(ctx: Context, tree: Uri, snap: Snapshot, fresh: Boolean): Snapshot = synchronized(stateLock) {
+        check(root(ctx) == tree) { "Library folder changed" }
+        snapshotRoot = tree.toString(); snapshot = snap
+        if(fresh) { lastFreshRoot = tree.toString(); lastFreshAt = SystemClock.elapsedRealtime() }
+        snap
+    }
+    private fun authorized(ctx: Context, tree: Uri): Boolean =
+        ctx.contentResolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission }
+    private fun cache(ctx: Context) = AtomicFile(File(ctx.noBackupFilesDir, "library-snapshot-v1.bin"))
+    private fun readCache(ctx: Context, tree: Uri): Snapshot? = runCatching {
+        cache(ctx).openRead().buffered().use { SnapshotStore.read(it,tree.toString()) }
+    }.getOrNull()
+    private fun writeCache(ctx: Context, tree: Uri, snap: Snapshot) {
+        val file = cache(ctx)
+        runCatching {
+            val output = file.startWrite()
+            try {
+                SnapshotStore.write(output.buffered(),tree.toString(),snap)
+                file.finishWrite(output)
+            } catch(e:Exception) { file.failWrite(output); throw e }
+        }.onFailure { Log.w("LocalMusicStartup","Could not persist library snapshot") }
+    }
+    /**
+     * Serve an existing snapshot without waiting behind a slow directory walk.
+     * Cold processes load the last complete snapshot before any storage scan.
+     */
     fun scan(ctx: Context, force: Boolean = false, done: (Result<Snapshot>) -> Unit) {
+        if(force) { refresh(ctx,true,done); return }
         val app = ctx.applicationContext
+        val tree = root(app)
+        if(tree == null) { done(Result.failure(IllegalStateException("Choose your Music folder first"))); return }
+        current(tree)?.let { snap ->
+            readers.execute {
+                if(root(app) != tree || !authorized(app,tree)) done(Result.failure(IllegalStateException("Library access changed")))
+                else done(Result.success(snap))
+            }
+            return
+        }
         executor.execute {
             done(runCatching {
-                if (!force) snapshot?.let { return@runCatching it }
-                val tree = root(app) ?: error("Choose your Music folder first")
-                scanSync(app,tree).also { snapshot = it }
+                check(root(app) == tree && authorized(app,tree)) { "Choose your Music folder again" }
+                current(tree)?.let { return@runCatching it }
+                val start = SystemClock.elapsedRealtime()
+                readCache(app,tree)?.let { cached ->
+                    Log.i("LocalMusicStartup","Snapshot loaded in " + (SystemClock.elapsedRealtime()-start) + " ms; " + cached.tracks.size + " tracks")
+                    return@runCatching publish(app,tree,cached,false)
+                }
+                scanFresh(app,tree)
             })
         }
+    }
+    /** Revalidate in the background. Collapse simultaneous Activity/Service refresh requests. */
+    fun refresh(ctx: Context, force: Boolean = false, done: (Result<Snapshot>) -> Unit = {}) {
+        val app = ctx.applicationContext
+        val tree = root(app)
+        if(tree == null) { done(Result.failure(IllegalStateException("Choose your Music folder first"))); return }
+        executor.execute {
+            done(runCatching {
+                check(root(app) == tree && authorized(app,tree)) { "Library access changed" }
+                if(!force && lastFreshRoot == tree.toString() && SystemClock.elapsedRealtime()-lastFreshAt < 10_000) {
+                    current(tree)?.let { return@runCatching it }
+                }
+                scanFresh(app,tree)
+            })
+        }
+    }
+    private fun scanFresh(ctx: Context, tree: Uri): Snapshot {
+        val start = SystemClock.elapsedRealtime()
+        val fresh = scanSync(ctx,tree)
+        publish(ctx,tree,fresh,true)
+        writeCache(ctx,tree,fresh)
+        Log.i("LocalMusicStartup","Library revalidated in " + (SystemClock.elapsedRealtime()-start) + " ms; " + fresh.tracks.size + " tracks")
+        return fresh
     }
     private data class FileEntry(val path:String,val uri:Uri,val size:Long,val modified:Long)
     private fun scanSync(ctx: Context, tree: Uri): Snapshot {
@@ -43,15 +118,17 @@ object MusicRepository {
             DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED)
         fun walk(id: String, prefix:String) {
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree,id)
+            val directories = mutableListOf<Pair<String,String>>()
             resolver.query(children,columns,null,null,null)?.use { cursor ->
                 while(cursor.moveToNext()) {
                     val docId=cursor.getString(0); val name=cursor.getString(1); val mime=cursor.getString(2)
                     val path = if(prefix.isEmpty()) name else "$prefix/$name"
                     if(name.startsWith(".")) continue
-                    if(mime == DocumentsContract.Document.MIME_TYPE_DIR) walk(docId,path)
+                    if(mime == DocumentsContract.Document.MIME_TYPE_DIR) directories.add(docId to path)
                     else files.add(FileEntry(path,DocumentsContract.buildDocumentUriUsingTree(tree,docId),cursor.getLong(3),cursor.getLong(4)))
                 }
             } ?: error("Cannot read $prefix")
+            directories.forEach { (docId,path) -> walk(docId,path) }
         }
         walk(DocumentsContract.getTreeDocumentId(tree),"")
         val cacheFile = File(ctx.cacheDir,"metadata.json")
@@ -62,6 +139,7 @@ object MusicRepository {
             val key = file.uri.toString()
             val stamp = "${file.size}:${file.modified}"
             var track: Track? = null
+            var metadataRead = true
             val cached = old.optJSONObject(key)
             if(file.modified>0 && cached?.optString("stamp") == stamp) {
                 runCatching {
@@ -86,6 +164,7 @@ object MusicRepository {
                         } finally { retriever.release() }
                     }
                 } catch(e:Exception) {
+                    metadataRead = false
                     errors.add("${file.path}: metadata unavailable")
                     Track(file.path,key,emptyMap())
                 }
@@ -93,7 +172,7 @@ object MusicRepository {
             val result = track!!
             val jsonTags = JSONObject()
             result.tags.forEach { (k,v) -> jsonTags.put(k, JSONArray(v)) }
-            fresh.put(key,JSONObject().put("stamp",stamp).put("tags",jsonTags).put("duration",result.durationMs))
+            if(metadataRead) fresh.put(key,JSONObject().put("stamp",stamp).put("tags",jsonTags).put("duration",result.durationMs))
             result
         }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER){it.title})
         runCatching { cacheFile.writeText(fresh.toString()) }

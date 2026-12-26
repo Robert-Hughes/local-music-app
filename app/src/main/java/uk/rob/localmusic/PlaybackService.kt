@@ -63,7 +63,7 @@ class PlaybackService : MediaLibraryService() {
             }
         })
         handler.postDelayed(checkpoint,10000)
-        MusicRepository.scan(this) { }
+        MusicRepository.scan(this) { result -> if(result.isSuccess) MusicRepository.refresh(this) }
     }
     // Media3 asks for the legacy browser binder using a placeholder controller
     // with an unknown UID. Authenticate the actual controller in onConnect.
