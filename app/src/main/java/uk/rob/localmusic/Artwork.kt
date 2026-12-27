@@ -15,6 +15,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.util.LruCache
 import java.io.File
 import java.io.FileNotFoundException
@@ -30,9 +31,10 @@ object Artwork {
         override fun sizeOf(key:String, value:Bitmap) = value.allocationByteCount
     }
     private val missing = LruCache<String,Boolean>(2500)
+    private val folderFiles = LruCache<String,List<Uri>>(2000)
     private fun key(uri:String,pixels:Int) = "$uri@$pixels"
     fun id(uri:String):String = MessageDigest.getInstance("SHA-256").digest(uri.toByteArray()).joinToString(""){"%02x".format(it)}
-    fun uri(track:Track):Uri = Uri.parse("content://uk.rob.localmusic.artwork/${id(track.uri)}")
+    fun uri(track:Track):Uri = Uri.parse("content://uk.rob.localmusic.artwork/v2/${id(track.uri)}")
     fun load(ctx:Context, source:String, pixels:Int, done:(Bitmap?)->Unit) {
         val k=key(source,pixels)
         cache.get(k)?.let{done(it);return}
@@ -46,26 +48,84 @@ object Artwork {
         val k=key(source,pixels)
         cache.get(k)?.let{return it}
         if(missing.get(k)==true)return null
-        val bitmap=runCatching {
-            val retriever=MediaMetadataRetriever()
-            try {
-                retriever.setDataSource(ctx,Uri.parse(source))
-                val bytes=retriever.embeddedPicture ?: return@runCatching null
-                val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
-                BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
-                var sample=1
-                while(maxOf(bounds.outWidth,bounds.outHeight)/sample > pixels*2)sample *=2
-                val decoded=BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply{inSampleSize=sample})
-                    ?: return@runCatching null
-                val scale=pixels.toFloat()/maxOf(decoded.width,decoded.height)
-                if(scale<1)Bitmap.createScaledBitmap(decoded,(decoded.width*scale).toInt().coerceAtLeast(1),(decoded.height*scale).toInt().coerceAtLeast(1),true)
-                else decoded
-            } finally {retriever.release()}
-        }.getOrNull()
+        val uri=runCatching { Uri.parse(source) }.getOrNull() ?: return null
+        val bitmap=embedded(ctx,uri,pixels) ?: folderArtwork(ctx,uri,pixels)
         if(bitmap!=null) cache.put(k,bitmap) else missing.put(k,true)
         return bitmap
     }
-    fun clear(){cache.evictAll();missing.evictAll()}
+
+    private fun embedded(ctx:Context,source:Uri,pixels:Int):Bitmap? = runCatching {
+        val retriever=MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(ctx,source)
+            val bytes=retriever.embeddedPicture ?: return@runCatching null
+            decode(pixels) { options -> BitmapFactory.decodeByteArray(bytes,0,bytes.size,options) }
+        } finally { retriever.release() }
+    }.getOrNull()
+
+    private fun decode(pixels:Int, read:(BitmapFactory.Options)->Bitmap?):Bitmap? {
+        val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+        read(bounds)
+        val edge=maxOf(bounds.outWidth,bounds.outHeight)
+        if(edge<=0)return null
+        val requested=pixels.coerceAtLeast(1)
+        var sample=1
+        while(edge.toLong()/sample > requested.toLong()*2)sample *= 2
+        val decoded=read(BitmapFactory.Options().apply{inSampleSize=sample}) ?: return null
+        val scale=requested.toFloat()/maxOf(decoded.width,decoded.height)
+        return if(scale<1)Bitmap.createScaledBitmap(decoded,(decoded.width*scale).toInt().coerceAtLeast(1),(decoded.height*scale).toInt().coerceAtLeast(1),true)
+        else decoded
+    }
+
+    /** Resolve real filenames under the same SAF grant, not arbitrary filesystem paths. */
+    private fun folderArtwork(ctx:Context,track:Uri,pixels:Int):Bitmap? {
+        val tree=MusicRepository.root(ctx) ?: return null
+        if(tree.authority!="com.android.externalstorage.documents" || track.authority!=tree.authority)return null
+        if(!ctx.contentResolver.persistedUriPermissions.any { it.uri==tree && it.isReadPermission })return null
+        return runCatching {
+            val rootId=DocumentsContract.getTreeDocumentId(tree)
+            if(DocumentsContract.getTreeDocumentId(track)!=rootId)return@runCatching null
+            val trackId=DocumentsContract.getDocumentId(track)
+            for(folder in ArtworkCandidates.directories(rootId,trackId)) {
+                for(cover in covers(ctx,tree,folder)) {
+                    val coverKey=key(cover.toString(),pixels)
+                    cache.get(coverKey)?.let { return@runCatching it }
+                    if(missing.get(coverKey)==true)continue
+                    val bitmap=runCatching {
+                        decode(pixels) { options ->
+                            ctx.contentResolver.openInputStream(cover)?.use { BitmapFactory.decodeStream(it,null,options) }
+                        }
+                    }.getOrNull()
+                    if(bitmap!=null) {
+                        cache.put(coverKey,bitmap)
+                        return@runCatching bitmap
+                    }
+                    missing.put(coverKey,true)
+                }
+            }
+            null
+        }.getOrNull()
+    }
+
+    private fun covers(ctx:Context,tree:Uri,folderId:String):List<Uri> {
+        val k=tree.toString()+"|"+folderId
+        folderFiles.get(k)?.let{return it}
+        val result=mutableListOf<Pair<Int,Uri>>()
+        val columns=arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        val children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,folderId)
+        ctx.contentResolver.query(children,columns,null,null,null)?.use { cursor ->
+            while(cursor.moveToNext()) {
+                val childId=cursor.getString(0) ?: continue
+                val rank=ArtworkCandidates.rank(cursor.getString(1) ?: continue) ?: continue
+                if(ArtworkCandidates.isDirectChild(folderId,childId))
+                    result+=rank to DocumentsContract.buildDocumentUriUsingTree(tree,childId)
+            }
+        } ?: return emptyList()
+        return result.sortedWith(compareBy<Pair<Int,Uri>> { it.first }.thenBy { it.second.toString() })
+            .map{it.second}.also{folderFiles.put(k,it)}
+    }
+
+    fun clear(){cache.evictAll();missing.evictAll();folderFiles.evictAll()}
 }
 
 /** The platform issues artwork reads independently of a media-browser connection.
@@ -97,16 +157,29 @@ class ArtworkProvider : ContentProvider() {
             throw SecurityException("Only authorized media hosts can read artwork")
         val id=uri.lastPathSegment?.takeIf{it.matches(Regex("[0-9a-f]{64}"))}?:throw FileNotFoundException()
         val track=MusicRepository.snapshot?.artworkIndex?.get(id)?:throw FileNotFoundException()
-        val folder=File(ctx.cacheDir,"car-art").apply{mkdirs()}
-        val cached=File(folder,"$id.png")
-        synchronized(this) {
-            if(!cached.exists()) {
-                val bitmap=Artwork.read(ctx,track.uri,320) ?: Bitmap.createBitmap(320,320,Bitmap.Config.ARGB_8888).also { b ->
-                    ctx.getDrawable(R.drawable.art_placeholder)?.let{d->d.setBounds(0,0,320,320);d.draw(Canvas(b))}
+        // Authorization is complete. Use the app's own persisted SAF grant when
+        // retrieving the indexed track or its neighbouring cover from another provider.
+        val identity=Binder.clearCallingIdentity()
+        try {
+            val folder=File(ctx.cacheDir,"car-art-v2").apply{mkdirs()}
+            var cached=File(folder,"$id.png")
+            synchronized(this) {
+                if(!cached.exists()) {
+                    val bitmap=Artwork.read(ctx,track.uri,320)
+                    if(bitmap!=null)cached.outputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)}
+                    else {
+                        // A common placeholder, not a permanently cached per-track miss.
+                        cached=File(folder,"placeholder.png")
+                        if(!cached.exists()) {
+                            val placeholder=Bitmap.createBitmap(320,320,Bitmap.Config.ARGB_8888).also { b ->
+                                ctx.getDrawable(R.drawable.art_placeholder)?.let{d->d.setBounds(0,0,320,320);d.draw(Canvas(b))}
+                            }
+                            cached.outputStream().use{placeholder.compress(Bitmap.CompressFormat.PNG,100,it)}
+                        }
+                    }
                 }
-                cached.outputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)}
             }
-        }
-        return ParcelFileDescriptor.open(cached,ParcelFileDescriptor.MODE_READ_ONLY)
+            return ParcelFileDescriptor.open(cached,ParcelFileDescriptor.MODE_READ_ONLY)
+        } finally { Binder.restoreCallingIdentity(identity) }
     }
 }

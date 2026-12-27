@@ -19,6 +19,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import androidx.media3.session.MediaSession
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -178,8 +180,35 @@ class PlaybackService : MediaLibraryService() {
         override fun onConnect(session:MediaSession,controller:MediaSession.ControllerInfo):MediaSession.ConnectionResult {
             val authorized=isAuthorized(controller)
             Log.d("LocalMusicAuto","Media controller connection: "+if(authorized)"accepted" else "rejected")
-            return if(authorized)MediaSession.ConnectionResult.AcceptedResultBuilder(session).build()
+            return if(authorized)MediaSession.ConnectionResult.AcceptedResultBuilder(session).apply {
+                if(controller.uid==Process.myUid())setAvailableSessionCommands(
+                    MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
+                        .add(SessionCommand(CAR_TOKEN_COMMAND,Bundle.EMPTY))
+                        .add(SessionCommand(CAR_QUEUE_COMMAND,Bundle.EMPTY)).build())
+            }.build()
                 else MediaSession.ConnectionResult.reject()
+        }
+        override fun onCustomCommand(session:MediaSession,controller:MediaSession.ControllerInfo,customCommand:SessionCommand,args:Bundle):ListenableFuture<SessionResult> {
+            if(controller.uid!=Process.myUid())return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
+            return when(customCommand.customAction) {
+                CAR_TOKEN_COMMAND -> Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS,Bundle().apply {
+                    putParcelable("token",session.platformToken)
+                }))
+                CAR_QUEUE_COMMAND -> {
+                    val p=session.player
+                    val t=p.currentTimeline
+                    val order=mutableListOf<Int>()
+                    var index=t.getFirstWindowIndex(p.shuffleModeEnabled)
+                    while(index!=C.INDEX_UNSET && order.size<t.windowCount) {
+                        order.add(index)
+                        index=t.getNextWindowIndex(index,Player.REPEAT_MODE_OFF,p.shuffleModeEnabled)
+                    }
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS,Bundle().apply {
+                        putIntArray("order",order.toIntArray())
+                    }))
+                }
+                else -> super.onCustomCommand(session,controller,customCommand,args)
+            }
         }
         override fun onPlaybackResumption(mediaSession:MediaSession,controller:MediaSession.ControllerInfo):ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             val future=SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()

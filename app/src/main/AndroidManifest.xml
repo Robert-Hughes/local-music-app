@@ -2,6 +2,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="androidx.car.app.MEDIA_TEMPLATES"/>
     <queries>
         <package android:name="com.google.android.projection.gearhead"/>
         <package android:name="com.android.systemui"/>
@@ -21,6 +22,15 @@
         <receiver android:name="androidx.media3.session.MediaButtonReceiver" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MEDIA_BUTTON"/></intent-filter>
         </receiver>
+        <!-- The media browser service above remains available for legacy Android Auto hosts. -->
+        <service android:name=".LocalMusicCarService" android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService"/>
+                <category android:name="androidx.car.app.category.MEDIA"/>
+            </intent-filter>
+        </service>
+        <meta-data android:name="androidx.car.app.minCarApiLevel" android:value="8"/>
+        <meta-data android:name="androidx.car.app.TintableAttributionIcon" android:resource="@drawable/car_attribution"/>
         <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc"/>
     </application>
 </manifest>

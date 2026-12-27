@@ -1,0 +1,355 @@
+package uk.rob.localmusic
+
+import android.content.ComponentName
+import android.content.Intent
+import android.media.session.MediaSession as PlatformSession
+import android.os.Bundle
+import android.support.v4.media.session.MediaSessionCompat
+import androidx.car.app.CarAppService
+import androidx.car.app.Screen
+import androidx.car.app.Session
+import androidx.car.app.SessionInfo
+import androidx.car.app.constraints.ConstraintManager
+import androidx.car.app.media.MediaPlaybackManager
+import androidx.car.app.media.model.MediaPlaybackTemplate
+import androidx.car.app.model.*
+import androidx.car.app.validation.HostValidator
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionToken
+import androidx.media3.session.SessionResult
+import androidx.media3.common.util.UnstableApi
+import com.google.common.util.concurrent.ListenableFuture
+
+internal const val CAR_TOKEN_COMMAND = "uk.rob.localmusic.CAR_TOKEN"
+internal const val CAR_QUEUE_COMMAND = "uk.rob.localmusic.CAR_QUEUE"
+internal const val SHOW_PLAYBACK = "androidx.car.app.media.action.SHOW_MEDIA_PLAYBACK"
+
+/** Pure queue pagination: display the current song immediately, then a bounded page. */
+internal object QueueWindow {
+    fun initial(order: List<Int>, current: Int, size: Int): Int {
+        val position = order.indexOf(current).coerceAtLeast(0)
+        return (position - minOf(1, size / 4)).coerceIn(0, (order.size - 1).coerceAtLeast(0))
+    }
+    fun page(order: List<Int>, start: Int, size: Int) =
+        order.drop(start.coerceIn(0, order.size)).take(size.coerceAtLeast(1))
+}
+
+@UnstableApi
+class LocalMusicCarService : CarAppService() {
+    override fun createHostValidator(): HostValidator =
+        HostValidator.Builder(this).addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample).build()
+    override fun onCreateSession(sessionInfo: SessionInfo): Session = LocalMusicCarSession()
+}
+
+@UnstableApi
+internal class LocalMusicCarSession : Session() {
+    var controller: MediaController? = null
+        private set
+    var snapshot: Snapshot? = null
+        private set
+    var ready = false
+        private set
+    var error: String? = null
+        private set
+    private var connection: ListenableFuture<MediaController>? = null
+    private var pendingPlayback = false
+    private val executor get() = ContextCompat.getMainExecutor(carContext)
+    private val screens get() = carContext.getCarService(androidx.car.app.ScreenManager::class.java)
+
+    private val playerListener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION,
+                    Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_PLAYLIST_METADATA_CHANGED))
+                (runCatching { screens.top }.getOrNull() as? MusicScreen)?.playerChanged()
+        }
+    }
+
+    init {
+        lifecycle.addObserver(LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_DESTROY) {
+                controller?.removeListener(playerListener)
+                connection?.let(MediaController::releaseFuture)
+                controller = null
+                ready = false
+            }
+        })
+    }
+
+    private fun refreshScreen() {
+        runCatching { screens.top.invalidate() }
+    }
+
+    override fun onCreateScreen(intent: Intent): Screen {
+        pendingPlayback = intent.action == SHOW_PLAYBACK
+        if (connection == null) connect()
+        return MusicScreen(this, MusicScreen.View.Home)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == SHOW_PLAYBACK) {
+            if (ready) showPlayback() else pendingPlayback = true
+        }
+    }
+
+    private fun connect() {
+        MusicRepository.scan(carContext) { result ->
+            executor.execute {
+                snapshot = result.getOrNull()
+                if (snapshot == null) error = "Choose the Music folder on your phone"
+                refreshScreen()
+            }
+        }
+        val future = MediaController.Builder(carContext, SessionToken(carContext, ComponentName(carContext, PlaybackService::class.java))).buildAsync()
+        connection = future
+        future.addListener({
+            if (lifecycle.currentState == Lifecycle.State.DESTROYED) return@addListener
+            try {
+                val c = future.get()
+                controller = c
+                c.addListener(playerListener)
+                val tokenFuture = c.sendCustomCommand(SessionCommand(CAR_TOKEN_COMMAND, Bundle.EMPTY), Bundle.EMPTY)
+                tokenFuture.addListener({
+                    if (lifecycle.currentState == Lifecycle.State.DESTROYED) return@addListener
+                    try {
+                        val token = tokenFuture.get().extras.getParcelable<PlatformSession.Token>("token")
+                            ?: error("Media session token unavailable")
+                        carContext.getCarService(MediaPlaybackManager::class.java)
+                            .registerMediaPlaybackToken(MediaSessionCompat.Token.fromToken(token))
+                        ready = true
+                        refreshScreen()
+                        if (pendingPlayback) { pendingPlayback = false; showPlayback() }
+                    } catch (e: Exception) {
+                        error = "Playback controls unavailable"
+                        refreshScreen()
+                    }
+                }, executor)
+            } catch (e: Exception) {
+                error = "Cannot connect to playback"
+                refreshScreen()
+            }
+        }, executor)
+    }
+
+    fun showPlayback() {
+        if (!ready) { pendingPlayback = true; return }
+        if ((runCatching { screens.top }.getOrNull() as? MusicScreen)?.view == MusicScreen.View.Playback) return
+        if ((runCatching { screens.top }.getOrNull() as? MusicScreen)?.view == MusicScreen.View.Queue) { screens.pop(); return }
+        if (screens.stackSize >= 4) screens.popToRoot()
+        screens.push(MusicScreen(this, MusicScreen.View.Playback))
+    }
+
+    fun play(id: String) {
+        val c = controller ?: return
+        c.setMediaItem(MediaItem.Builder().setMediaId(id).build())
+        c.prepare()
+        c.play()
+        showPlayback()
+    }
+
+    fun orderedLists(): List<MusicList> = snapshot?.lists.orEmpty()
+        .sortedWith(compareBy<MusicList> { when(it.name.lowercase()) { "main" -> 0; "all" -> 1; "christmas" -> 2; else -> 3 } }.thenBy { it.name.lowercase() })
+    fun queueOrder(callback: (List<Int>, Boolean) -> Unit) {
+        val c = controller ?: return callback(emptyList(), false)
+        val f = c.sendCustomCommand(SessionCommand(CAR_QUEUE_COMMAND, Bundle.EMPTY), Bundle.EMPTY)
+        f.addListener({
+            val actual = runCatching { f.get().extras.getIntArray("order")?.toList() }.getOrNull()
+            val valid = actual?.takeIf { it.size == c.mediaItemCount && it.toSet().size == c.mediaItemCount && it.all { index -> index in 0 until c.mediaItemCount } }; callback(valid ?: (0 until c.mediaItemCount).toList(), valid != null)
+        }, executor)
+    }
+    fun tracks(id: String) = if (id == "tracks") snapshot?.tracks.orEmpty()
+        else orderedLists().firstOrNull { listId(it) == id }?.tracks.orEmpty()
+    fun listId(list: MusicList) = Artwork.id("playlist:" + list.name)
+}
+
+@UnstableApi
+internal class MusicScreen(private val model: LocalMusicCarSession, val view: View) : Screen(model.carContext) {
+    sealed interface View {
+        data object Home : View
+        data class Playlist(val id: String, val title: String) : View
+        data object Playback : View
+        data object Queue : View
+        data object Search : View
+    }
+
+    private var pageStart: Int? = null
+    private var range: IntRange? = null
+    private var searchQuery = ""
+    private var searchSubmitted = false
+    private var queue: List<Int> = emptyList()
+    private var loadingQueue = view == View.Queue
+    private var queueOrderKnown = false
+    private val limit: Int
+        get() = runCatching { carContext.getCarService(ConstraintManager::class.java)
+            .getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST) }.getOrDefault(50).coerceAtLeast(5)
+    private val pageSize get() = minOf(40, (limit - 2).coerceAtLeast(1))
+
+    init {
+        lifecycle.addObserver(LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START && view == View.Queue) refreshQueue()
+        })
+    }
+
+    fun playerChanged() {
+        if (view == View.Queue) refreshQueue() else if (view == View.Playback) invalidate()
+    }
+
+    private fun refreshQueue() {
+        model.queueOrder { newOrder, known ->
+            if (lifecycle.currentState == Lifecycle.State.DESTROYED) return@queueOrder
+            if (queue != newOrder) pageStart = null
+            queue = newOrder
+            queueOrderKnown = known
+            loadingQueue = false
+            invalidate()
+        }
+    }
+
+    private fun icon(res: Int) = CarIcon.Builder(IconCompat.createWithResource(carContext, res)).build()
+    private fun action(label: String, res: Int, click: () -> Unit) = Action.Builder().setTitle(label)
+        .setIcon(icon(res)).setOnClickListener { click() }.build()
+    private fun go(target: View) { screenManager.push(MusicScreen(model, target)) }
+    private fun header(title: String, root: Boolean = false, search: Boolean = false): Header =
+        Header.Builder().setTitle(title).setStartHeaderAction(if (root) Action.APP_ICON else Action.BACK).apply {
+            if (search) addEndHeaderAction(action("Search", R.drawable.ic_search) { go(View.Search) })
+            if (model.ready) addEndHeaderAction(action("Now playing", R.drawable.ic_play) { model.showPlayback() })
+        }.build()
+
+    private fun sectioned(header: Header, rows: List<Row>, loading: Boolean = false): SectionedItemTemplate =
+        SectionedItemTemplate.Builder().setHeader(header).setAlphabeticalIndexingAllowed(false).apply {
+            if (carContext.carAppApiLevel >= 9)
+                setAlphabeticalIndexingStrategy(SectionedItemTemplate.ALPHABETICAL_INDEXING_DISABLED)
+            if (loading) setLoading(true)
+            else addSection(RowSection.Builder().setItems(rows.take(limit)).setNoItemsMessage("Nothing to display").build())
+        }.build()
+
+    private fun plain(title: String, subtitle: String? = null, click: (() -> Unit)? = null) =
+        Row.Builder().setTitle(title).apply {
+            if (subtitle != null) addText(subtitle)
+            if (click != null) setOnClickListener { click() }
+        }.build()
+
+    private fun collectionArt(title: String) = icon(when(title.lowercase()) {
+        "main" -> R.drawable.car_main
+        "all" -> R.drawable.car_all
+        "christmas" -> R.drawable.car_christmas
+        "library" -> R.drawable.car_library
+        else -> R.drawable.car_all
+    })
+
+    private fun collection(id: String, title: String, count: Int) = Row.Builder()
+        .setTitle(title).addText("$count songs - tap to view")
+        .setImage(collectionArt(title), Row.IMAGE_TYPE_LARGE)
+        .setOnClickListener { go(View.Playlist(id, title)) }.apply {
+            if (count > 0 && model.ready) {
+                addAction(action("Play all", R.drawable.ic_play) { model.play("action/$id/play") })
+                addAction(action("Shuffle all", R.drawable.ic_shuffle) { model.play("action/$id/shuffle") })
+            }
+        }.build()
+
+    private fun trackRow(track: Track, id: String, index: Int): Row =
+        Row.Builder().setTitle(track.title).addText(track.artist)
+            .setImage(CarIcon.Builder(IconCompat.createWithContentUri(Artwork.uri(track))).build(), Row.IMAGE_TYPE_SMALL)
+            .setOnClickListener { model.play("browse/$id/$index/" + Artwork.id(track.uri)) }.build()
+
+    override fun onGetTemplate(): Template = when(val current = view) {
+        View.Home -> {
+            val snap = model.snapshot
+            val h = header("Local Music", root = true, search = snap != null)
+            if (snap == null || !model.ready) {
+                if (model.error != null) sectioned(h, listOf(plain(model.error!!))) else sectioned(h, emptyList(), true)
+            } else sectioned(h, model.orderedLists().map { collection(model.listId(it), it.name, it.tracks.size) } +
+                collection("tracks", "Library", snap.tracks.size))
+        }
+        is View.Playlist -> {
+            val tracks = model.tracks(current.id)
+            val selected = range
+            val h = header(if (selected == null) current.title else current.title + " - ${selected.first+1}-${selected.last+1}")
+            val rows = mutableListOf<Row>()
+            if (selected == null) {
+                rows += Row.Builder().setTitle("Play all").setImage(icon(R.drawable.ic_play), Row.IMAGE_TYPE_ICON)
+                    .setOnClickListener { model.play("action/${current.id}/play") }.build()
+                rows += Row.Builder().setTitle("Shuffle all").setImage(icon(R.drawable.ic_shuffle), Row.IMAGE_TYPE_ICON)
+                    .setOnClickListener { model.play("action/${current.id}/shuffle") }.build()
+                val direct = if(tracks.size + 2 <= limit) tracks.size else minOf(20, (limit - 5).coerceAtLeast(0))
+                (0 until direct).forEach { rows += trackRow(tracks[it], current.id, it) }
+                val groups = (direct until tracks.size step pageSize).map { it until minOf(it + pageSize, tracks.size) }
+                val remaining = (limit - rows.size).coerceAtLeast(1)
+                val firstGroup = (pageStart ?: 0).coerceIn(0, (groups.size - 1).coerceAtLeast(0))
+                val slots = (remaining - 2).coerceAtLeast(1)
+                if (firstGroup > 0) rows += plain("Earlier ranges") { pageStart = (firstGroup - slots).coerceAtLeast(0); invalidate() }
+                groups.drop(firstGroup).take(slots).forEach { group ->
+                    rows += plain("Songs ${group.first+1}-${group.last+1}", "${group.count()} songs") { range = group; invalidate() }
+                }
+                if (firstGroup + slots < groups.size) rows += plain("More ranges") { pageStart = firstGroup + slots; invalidate() }
+            } else {
+                rows += plain("All ranges") { range = null; invalidate() }
+                selected.forEach { rows += trackRow(tracks[it], current.id, it) }
+            }
+            sectioned(h, rows)
+        }
+        View.Playback -> MediaPlaybackTemplate.Builder().setHeader(
+            Header.Builder().setStartHeaderAction(Action.BACK)
+                .setTitle(model.controller?.playlistMetadata?.title?.toString()?.ifBlank { "Now playing" } ?: "Now playing")
+                .addEndHeaderAction(action("Queue", R.drawable.ic_queue) { go(View.Queue) }).build()
+        ).build()
+        View.Queue -> {
+            val c = model.controller
+            val title = c?.playlistMetadata?.title?.toString()?.let { "Queue - $it" } ?: "Queue"
+            if (loadingQueue) sectioned(header(title), emptyList(), true)
+            else if (c == null || queue.isEmpty()) sectioned(header(title), listOf(plain("No songs queued")))
+            else {
+                val start = pageStart ?: QueueWindow.initial(queue, c.currentMediaItemIndex, pageSize)
+                val rows = mutableListOf<Row>()
+                if (start > 0) rows += plain("Previous songs") { pageStart = (start - pageSize).coerceAtLeast(0); invalidate() }
+                QueueWindow.page(queue, start, pageSize).forEachIndexed { offset, index ->
+                    if (index < c.mediaItemCount) {
+                        val md = c.getMediaItemAt(index).mediaMetadata
+                        val current = index == c.currentMediaItemIndex
+                        rows += Row.Builder().setTitle((if(current) "Playing: " else "") + md.title?.toString().orEmpty())
+                            .addText("${start + offset + 1} / ${queue.size} - " + md.artist?.toString().orEmpty())
+                            .setImage(md.artworkUri?.let { CarIcon.Builder(IconCompat.createWithContentUri(it)).build() } ?: icon(R.drawable.ic_music), Row.IMAGE_TYPE_SMALL)
+                            .setOnClickListener { c.seekToDefaultPosition(index); c.play(); model.showPlayback() }.build()
+                    }
+                }
+                if (start + pageSize < queue.size) rows += plain("Next songs") { pageStart = start + pageSize; invalidate() }
+                sectioned(header(title + if (c.shuffleModeEnabled && !queueOrderKnown) " (source order)" else ""), rows)
+            }
+        }
+        View.Search -> {
+            val callbacks = object : SearchTemplate.SearchCallback {
+                override fun onSearchTextChanged(searchText: String) { /* Keep the host keyboard open; refresh results only when the query is submitted. */ }
+                override fun onSearchSubmitted(searchText: String) { if(searchText != searchQuery) { searchQuery = searchText; pageStart = 0 }; searchSubmitted = true; invalidate() }
+            }
+            val matches = CarBrowse.search(model.snapshot?.tracks.orEmpty(), searchQuery)
+            val start = pageStart ?: 0
+            val rows = mutableListOf<Row>()
+            if(start > 0) rows += plain("Previous matches") { pageStart = (start-pageSize).coerceAtLeast(0); invalidate() }
+            rows += matches.drop(start).take(pageSize).map { trackRow(it.value, "tracks", it.index) }
+            if(start+pageSize < matches.size) rows += plain("More matches") { pageStart = start+pageSize; invalidate() }
+            if (carContext.carAppApiLevel >= 9) {
+                SectionedItemTemplate.Builder()
+                    .setSearchHeader(SearchHeader.Builder(callbacks).setStartHeaderAction(Action.BACK)
+                        .setSearchHint("Search songs, artists or albums").setInitialSearchText(searchQuery)
+                        .setShowKeyboardByDefault(!searchSubmitted)
+                        .setEndHeaderActions(listOf(Action.Builder().setIcon(icon(R.drawable.ic_play)).setOnClickListener { model.showPlayback() }.build())).build())
+                    .setAlphabeticalIndexingStrategy(SectionedItemTemplate.ALPHABETICAL_INDEXING_DISABLED)
+                    .addSection(RowSection.Builder().setItems(rows).setNoItemsMessage(if (searchQuery.isBlank()) "Enter a search" else "No matches").build())
+                    .build()
+            } else
+            SearchTemplate.Builder(callbacks).setHeaderAction(Action.BACK).setSearchHint("Search songs, artists or albums")
+                .setShowKeyboardByDefault(!searchSubmitted)
+                .setActionStrip(ActionStrip.Builder().addAction(action("Now playing", R.drawable.ic_play) { model.showPlayback() }).build())
+                .setItemList(ItemList.Builder().setNoItemsMessage(if (searchQuery.isBlank()) "Enter a search" else "No matches").apply {
+                    rows.forEach { addItem(it) }
+                }.build()).build()
+        }
+    }
+}
