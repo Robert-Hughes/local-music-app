@@ -648,15 +648,30 @@ class MainActivity:Activity(){
     }
     private fun duration(ms:Long):String{val s=ms.coerceAtLeast(0)/1000;return "%d:%02d".format(s/60,s%60)}
     private fun durationLong(ms:Long):String{val m=ms/60000;return if(m>=60)"${m/60} H ${m%60} M"else"$m MIN"}
+    // Render the controller's actual state, never optimistic tap state. Avoid
+    // replacing drawables every 500 ms so ripples/focus are not interrupted.
+    private fun renderModeToggle(button:ImageButton,mode:Int,iconRes:Int,description:String){
+        if(button.tag==mode)return
+        button.tag=mode
+        val selected=mode!=0
+        button.isSelected=selected
+        button.setImageResource(iconRes)
+        button.setColorFilter(if(selected)Color.WHITE else ink)
+        button.background=RippleDrawable(
+            ColorStateList.valueOf(if(selected)0x40FFFFFF else 0x25123ACD),
+            rounded(if(selected)blue else paper,10,if(selected)null else rule),null)
+        button.contentDescription=description
+        button.tooltipText=description
+    }
     private fun updatePlayer(){
         val c=controller?:return;val md=c.mediaMetadata
         val title=md.title?:"Nothing playing";val artist=md.artist?:"Choose a track"
         fullTitle.text=title;fullArtist.text=artist;miniTitle.text=title;miniArtist.text=artist
         val p=if(c.isPlaying)R.drawable.ic_pause else R.drawable.ic_play
         for(b in listOf(play,miniPlay)){b.setImageResource(p);b.contentDescription=if(c.isPlaying)"Pause"else"Play"}
-        shuffle.setColorFilter(if(c.shuffleModeEnabled)blue else ink);shuffle.contentDescription=if(c.shuffleModeEnabled)"Shuffle on"else"Shuffle off"
-        repeat.setColorFilter(if(c.repeatMode==Player.REPEAT_MODE_OFF)ink else blue)
-        repeat.contentDescription=when(c.repeatMode){Player.REPEAT_MODE_ONE->"Repeat one";Player.REPEAT_MODE_ALL->"Repeat all";else->"Repeat off"}
+        renderModeToggle(shuffle,if(c.shuffleModeEnabled)1 else 0,R.drawable.ic_shuffle,if(c.shuffleModeEnabled)"Shuffle on" else "Shuffle off")
+        renderModeToggle(repeat,c.repeatMode,if(c.repeatMode==Player.REPEAT_MODE_ONE)R.drawable.ic_repeat_one else R.drawable.ic_repeat,
+            when(c.repeatMode){Player.REPEAT_MODE_ONE->"Repeat one";Player.REPEAT_MODE_ALL->"Repeat all";else->"Repeat off"})
         queueLabel.text=if(c.mediaItemCount>0)"QUEUE · ${c.mediaItemCount} TRACKS" else "QUEUE"
         val d=c.duration.coerceAtLeast(0);val progress=if(d>0)(c.currentPosition*1000/d).toInt().coerceIn(0,1000)else 0
         if(!dragging)seek.progress=progress
