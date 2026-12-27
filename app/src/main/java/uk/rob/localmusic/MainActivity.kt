@@ -593,7 +593,12 @@ class MainActivity:Activity(){
     private fun togglePlayback(){
         controller?.let{
             if(it.isPlaying)it.pause()
-            else if(it.mediaItemCount>0)it.play()
+            // A very early press during cold restore must resume the saved queue,
+            // not replace it with the first song of the currently browsed collection.
+            else if(it.mediaItemCount>0 || PlaybackResumeStore.read(this)?.let { saved ->
+                val indexed=snapshot?.tracks?.mapTo(hashSetOf(),Track::uri)
+                indexed==null || saved.queue.any { id -> id in indexed }
+            }==true)it.play()
             else if(homeMode) {
                 snapshot?.let{snap ->
                     val collections=PhoneHome.collections(snap)

@@ -35,6 +35,7 @@ object Artwork {
     private fun key(uri:String,pixels:Int) = "$uri@$pixels"
     fun id(uri:String):String = MessageDigest.getInstance("SHA-256").digest(uri.toByteArray()).joinToString(""){"%02x".format(it)}
     fun uri(track:Track):Uri = Uri.parse("content://uk.rob.localmusic.artwork/v2/${id(track.uri)}")
+    fun libraryUri():Uri = Uri.parse("content://uk.rob.localmusic.artwork/library/v1")
     fun load(ctx:Context, source:String, pixels:Int, done:(Bitmap?)->Unit) {
         val k=key(source,pixels)
         cache.get(k)?.let{done(it);return}
@@ -187,6 +188,23 @@ class ArtworkProvider : ContentProvider() {
         val ctx=context?:throw FileNotFoundException()
         if(!MediaHostAccess.isKnownSystemHost(ctx,Binder.getCallingUid(),callingPackage))
             throw SecurityException("Only authorized media hosts can read artwork")
+        // The same bundled Library vector is used by the handset, CAL and the
+        // legacy browser; a versioned provider URI gives old hosts raster artwork.
+        if(uri.pathSegments==listOf("library","v1")) {
+            val identity=Binder.clearCallingIdentity()
+            try {
+                val file=File(ctx.cacheDir,"car-library-art-v1.png")
+                synchronized(this) {
+                    if(!file.exists()) {
+                        val image=Bitmap.createBitmap(512,512,Bitmap.Config.ARGB_8888)
+                        val drawable=ctx.getDrawable(R.drawable.car_library) ?: throw FileNotFoundException()
+                        drawable.setBounds(0,0,512,512);drawable.draw(Canvas(image))
+                        file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG,100,it) }
+                    }
+                }
+                return ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)
+            } finally { Binder.restoreCallingIdentity(identity) }
+        }
         val id=uri.lastPathSegment?.takeIf{it.matches(Regex("[0-9a-f]{64}"))}?:throw FileNotFoundException()
         val snapshot=MusicRepository.snapshot?:throw FileNotFoundException()
         val playlist=uri.pathSegments.firstOrNull()=="playlist"

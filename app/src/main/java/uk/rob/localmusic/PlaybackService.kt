@@ -14,8 +14,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
-import org.json.JSONArray
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
@@ -29,26 +29,144 @@ import com.google.common.util.concurrent.SettableFuture
 
 class PlaybackService : MediaLibraryService() {
     private var session: MediaLibrarySession? = null
+    private var engine: ExoPlayer? = null
+    private val skipUndo=SkipUndo()
     private val handler=Handler(Looper.getMainLooper())
-    private val resumePrefs by lazy { getSharedPreferences("playback_resume",MODE_PRIVATE) }
-    private var savedQueue:List<String> = emptyList()
+    private val restoreGate = PlaybackRestoreGate()
+    private var lastSaved: PlaybackCheckpoint? = null
+    private var pendingResume: SettableFuture<MediaSession.MediaItemsWithStartPosition>? = null
+    private var pendingResumeOrder: PendingResumeOrder? = null
+    private var selectionAwaitingCallback = false
+    private var selectionExpectedQueue: List<String>? = null
+    private var shuffleChangedDuringStartup = false
+    private var repeatChangedDuringStartup = false
+
+    private data class ResolvedResume(val saved: PlaybackCheckpoint, val plan: PlaybackRestorePlan, val title: String?) {
+        val items get() = plan.tracks.map(MusicRepository::item)
+    }
+    private data class PendingResumeOrder(val token: Long, val queue: List<String>, val order: List<Int>?)
+
     private val checkpoint=object:Runnable {
-        override fun run() { savePlayback();handler.postDelayed(this,10000) }
+        override fun run() { savePlayback();handler.postDelayed(this,5000) }
+    }
+    private fun queueIds(player: Player) = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
+    private fun traversalOrder(player: Player): List<Int>? {
+        if (!player.shuffleModeEnabled) return null
+        val timeline=player.currentTimeline
+        val order=mutableListOf<Int>()
+        var index=timeline.getFirstWindowIndex(true)
+        while(index!=C.INDEX_UNSET && order.size<timeline.windowCount) {
+            order.add(index)
+            index=timeline.getNextWindowIndex(index,Player.REPEAT_MODE_OFF,true)
+        }
+        return PlaybackRestoration.validOrder(order,player.mediaItemCount)
     }
     private fun savePlayback() {
         val player=session?.player?:return
-        if(player.mediaItemCount==0)return
-        val queue=(0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
-        val edit=resumePrefs.edit()
-        if(queue!=savedQueue) {
-            edit.putString("queue",JSONArray(queue).toString())
-            savedQueue=queue
+        // Never persist the empty player, a half-applied selection or a passive restore.
+        if(!restoreGate.canCheckpoint || player.mediaItemCount==0 || player.currentMediaItemIndex !in 0 until player.mediaItemCount)return
+        val saved=PlaybackCheckpoint(queueIds(player),player.currentMediaItemIndex,
+            player.currentPosition.coerceAtLeast(0),player.playlistMetadata.title?.toString(),
+            player.shuffleModeEnabled,player.repeatMode,traversalOrder(player))
+        if(saved==lastSaved)return
+        PlaybackResumeStore.write(this,saved,lastSaved)
+        lastSaved=saved
+    }
+    private fun resolveResume(saved: PlaybackCheckpoint, done: (ResolvedResume?)->Unit) {
+        val tree=MusicRepository.root(this)
+        fun readable(track: Track): Boolean = runCatching {
+            contentResolver.openFileDescriptor(Uri.parse(track.uri),"r")?.use { true } ?: false
+        }.getOrDefault(false)
+        fun deliver(snap: Snapshot?) {
+            val resolved=snap?.let {
+                // Only probe the current candidate, not every file in a huge queue.
+                // If it is unreadable, skip its URI and try another surviving item.
+                var tracks=it.tracks
+                var plan=PlaybackRestoration.resolve(saved,tracks)
+                repeat(5) {
+                    val candidate=plan ?: return@repeat
+                    val current=candidate.tracks[candidate.index]
+                    if(readable(current))return@let ResolvedResume(saved,candidate,saved.title
+                        ?: CarBrowse.inferQueueTitle(snap.tracks,snap.lists,saved.queue))
+                    tracks=tracks.filterNot { t -> t.uri==current.uri }
+                    plan=PlaybackRestoration.resolve(saved,tracks)
+                }
+                null
+            }
+            handler.post { if(session!=null)done(resolved.takeIf { MusicRepository.root(this)==tree }) }
         }
-        edit.putInt("index",player.currentMediaItemIndex)
-            .putLong("position",player.currentPosition.coerceAtLeast(0))
-            .putBoolean("shuffle",player.shuffleModeEnabled)
-            .putInt("repeat",player.repeatMode)
-            .putString("queue_title",player.playlistMetadata.title?.toString()).apply()
+        MusicRepository.scan(this) { result ->
+            val snap=result.getOrNull()
+            // Revalidate a stale cache before falling back, including the case
+            // where the cached current file has vanished after the last scan.
+            val available=snap?.tracks?.mapTo(hashSetOf(),Track::uri)
+            val plan=snap?.let { PlaybackRestoration.resolve(saved,it.tracks) }
+            val currentMissing=plan!=null && !readable(plan.tracks[plan.index])
+            if(available!=null && (currentMissing || saved.queue.any { it !in available })) {
+                MusicRepository.refresh(this) { fresh -> deliver(fresh.getOrNull() ?: snap) }
+            } else deliver(snap)
+        }
+    }
+    private fun configureResume(player: Player, restored: ResolvedResume) {
+        if(!shuffleChangedDuringStartup)player.shuffleModeEnabled=restored.saved.shuffled
+        if(!repeatChangedDuringStartup)player.repeatMode=restored.saved.repeatMode
+        player.playlistMetadata=queueMetadata(restored.title)
+    }
+    private fun applyShuffleOrder(player: Player, order: List<Int>?) {
+        val valid=PlaybackRestoration.validOrder(order,player.mediaItemCount) ?: return
+        engine?.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(valid.toIntArray(),System.nanoTime()))
+    }
+    private fun restorePaused(player: Player, saved: PlaybackCheckpoint?, token: Long) {
+        if(saved==null) { restoreGate.finishRestore(token,false);return }
+        resolveResume(saved) { restored ->
+            if(!restoreGate.canRestore(token,player.mediaItemCount==0))return@resolveResume
+            if(restored!=null) {
+                // A cold launch reconstructs the session, it never requests playback.
+                player.playWhenReady=false
+                configureResume(player,restored)
+                player.setMediaItems(restored.items,restored.plan.index,restored.plan.positionMs)
+                if(!shuffleChangedDuringStartup)applyShuffleOrder(player,restored.plan.shuffleOrder)
+                player.prepare()
+            }
+            restoreGate.finishRestore(token,false)
+            Log.i("LocalMusicAuto","Paused restore: "+(restored?.plan?.tracks?.size ?: 0)+" tracks")
+        }
+    }
+    private fun cancelPendingResume() {
+        val old=pendingResume ?: return
+        pendingResume=null
+        pendingResumeOrder=null
+        // Media3 handles failed resumption by attempting play on the current player.
+        // Cancel while it is still empty, before a newer selection is installed.
+        old.cancel(false)
+        session?.player?.let { if(it.mediaItemCount==0)it.playWhenReady=false }
+    }
+    private fun beginSelection(): Long {
+        val token=restoreGate.beginSelection()
+        skipUndo.invalidate()
+        cancelPendingResume()
+        selectionAwaitingCallback=false
+        selectionExpectedQueue=null
+        return token
+    }
+    private fun finishSelection(token: Long, applied: Boolean) {
+        if(!restoreGate.finishSelection(token,applied))return
+        selectionExpectedQueue=null
+        selectionAwaitingCallback=false
+        savePlayback()
+    }
+    private fun completeExplicitResume(player: Player) {
+        val pending=pendingResumeOrder ?: return
+        if(pending.token != restoreGate.token || !restoreGate.explicitPending) {
+            pendingResumeOrder=null
+            return
+        }
+        if(queueIds(player)!=pending.queue)return
+        pendingResumeOrder=null
+        pendingResume=null
+        if(!shuffleChangedDuringStartup)applyShuffleOrder(player,pending.order)
+        restoreGate.finishRestore(pending.token,true)
+        savePlayback()
     }
     // Standard Media3 commands, with icons representing the current playback modes.
     // Android Auto chooses placement (transport row or overflow) for these preferences.
@@ -86,7 +204,8 @@ class PlaybackService : MediaLibraryService() {
         }
         val launch=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        session=MediaLibrarySession.Builder(this,player,Callback()).setSessionActivity(launch)
+        engine=player
+        session=MediaLibrarySession.Builder(this,SkipUndoPlayer(player,skipUndo),Callback()).setSessionActivity(launch)
             .setMediaButtonPreferences(modeButtons(player)).build()
         player.addListener(object:Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int) {
@@ -107,12 +226,22 @@ class PlaybackService : MediaLibraryService() {
             override fun onEvents(player:Player,events:Player.Events) {
                 if(events.containsAny(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,Player.EVENT_REPEAT_MODE_CHANGED))
                     session?.setMediaButtonPreferences(modeButtons(player))
+                if(events.contains(Player.EVENT_TIMELINE_CHANGED)) {
+                    completeExplicitResume(player)
+                    val expected=selectionExpectedQueue
+                    if(expected!=null && queueIds(player)==expected)finishSelection(restoreGate.token,true)
+                }
+                // Real playback may also start through a hardware media button.
+                if(events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) && player.playWhenReady && player.mediaItemCount>0)
+                    restoreGate.transportChanged()
                 if(events.containsAny(Player.EVENT_TIMELINE_CHANGED,Player.EVENT_MEDIA_ITEM_TRANSITION,
                         Player.EVENT_POSITION_DISCONTINUITY,Player.EVENT_PLAY_WHEN_READY_CHANGED,
                         Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,Player.EVENT_REPEAT_MODE_CHANGED,Player.EVENT_PLAYLIST_METADATA_CHANGED))savePlayback()
             }
         })
-        handler.postDelayed(checkpoint,10000)
+        lastSaved=PlaybackResumeStore.read(this)
+        restorePaused(player,lastSaved,restoreGate.startupToken)
+        handler.postDelayed(checkpoint,5000)
         MusicRepository.scan(this) { result -> if(result.isSuccess) MusicRepository.refresh(this) }
     }
     // Media3 asks for the legacy browser binder using a placeholder controller
@@ -123,12 +252,18 @@ class PlaybackService : MediaLibraryService() {
             MediaHostAccess.isKnownSystemHost(this,controller.uid,controller.packageName)
     override fun onDestroy() {
         handler.removeCallbacks(checkpoint);savePlayback()
+        restoreGate.close()
+        cancelPendingResume()
         session?.let{it.player.release();it.release();session=null}
+        engine=null
         super.onDestroy()
     }
     private fun folder(id:String,name:String,subtitle:String="",type:Int=MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS,artwork:PlaylistArt?=null)=MediaItem.Builder().setMediaId(id).setMediaMetadata(
         MediaMetadata.Builder().setTitle(name).setSubtitle(subtitle).setIsBrowsable(true).setIsPlayable(false)
-            .setMediaType(type).apply { artwork?.let { setArtworkUri(Artwork.playlistUri(it)) } }.build()).build()
+            .setMediaType(type).apply {
+                if(id=="tracks")setArtworkUri(Artwork.libraryUri())
+                else artwork?.let { setArtworkUri(Artwork.playlistUri(it)) }
+            }.build()).build()
 
     private fun orderedLists(snap:Snapshot)=snap.lists.sortedWith(compareBy<MusicList>{
         when(it.name.lowercase()){ "main"->0;"all"->1;"christmas"->2;else->3 }
@@ -210,30 +345,47 @@ class PlaybackService : MediaLibraryService() {
                 else -> super.onCustomCommand(session,controller,customCommand,args)
             }
         }
-        override fun onPlaybackResumption(mediaSession:MediaSession,controller:MediaSession.ControllerInfo):ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+        override fun onPlaybackResumption(mediaSession:MediaSession,controller:MediaSession.ControllerInfo,isForPlayback:Boolean):ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val saved=PlaybackResumeStore.read(this@PlaybackService)
+                ?: return Futures.immediateFailedFuture(IllegalStateException("No previous playback"))
             val future=SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
-            val json=runCatching { JSONArray(resumePrefs.getString("queue","[]")) }.getOrNull()
-            val previous=if(json==null)emptyList() else List(json.length()){json.optString(it)}
-            if(previous.isEmpty())return Futures.immediateFailedFuture(IllegalStateException("No previous playback"))
-            val index=resumePrefs.getInt("index",0)
-            val position=resumePrefs.getLong("position",0)
-            val savedTitle=resumePrefs.getString("queue_title",null)
-            mediaSession.player.shuffleModeEnabled=resumePrefs.getBoolean("shuffle",false)
-            mediaSession.player.repeatMode=resumePrefs.getInt("repeat",Player.REPEAT_MODE_OFF).coerceIn(0,2)
-            MusicRepository.scan(this@PlaybackService){result->
-                val indexByUri=result.getOrNull()?.tracks.orEmpty().associateBy{it.uri}
-                val available=previous.mapIndexedNotNull{i,id->indexByUri[id]?.let{i to it}}
-                if(available.isEmpty())future.setException(IllegalStateException("Previous music no longer available"))
-                else {
-                    val restoredIndex=available.indexOfFirst{it.first>=index}.let{if(it<0)available.lastIndex else it}
-                    val restoredPosition=if(available[restoredIndex].first==index)position else 0L
-                    val title=savedTitle ?: result.getOrNull()?.let{
-                        CarBrowse.inferQueueTitle(it.tracks,it.lists,previous)
-                    }
-                    handler.post {
-                        mediaSession.player.playlistMetadata=queueMetadata(title)
-                        future.set(MediaSession.MediaItemsWithStartPosition(available.map{MusicRepository.item(it.second)},restoredIndex,restoredPosition))
-                    }
+            if(!isForPlayback) {
+                // System UI may ask at boot for notification metadata only. This
+                // request must not change the live player or supersede startup.
+                resolveResume(saved) { restored ->
+                    if(restored==null)future.setException(IllegalStateException("Previous music no longer available"))
+                    else future.set(MediaSession.MediaItemsWithStartPosition(
+                        listOf(MusicRepository.item(restored.plan.tracks[restored.plan.index])),0,restored.plan.positionMs))
+                }
+                return future
+            }
+            val player=mediaSession.player
+            if(player.mediaItemCount>0) {
+                // Never replace a queue already loaded by another interaction.
+                return Futures.immediateFailedFuture(IllegalStateException("Playback queue already available"))
+            }
+            val token=restoreGate.beginExplicitResume()
+                ?: return Futures.immediateFailedFuture(IllegalStateException("A new queue is being selected"))
+            cancelPendingResume()
+            pendingResume=future
+            resolveResume(saved) { restored ->
+                if(future.isCancelled || !restoreGate.canRestore(token,player.mediaItemCount==0)) {
+                    if(!future.isDone)future.cancel(false)
+                    return@resolveResume
+                }
+                if(restored==null) {
+                    pendingResume=null
+                    // The failed explicit request still must not replace the old checkpoint.
+                    restoreGate.finishRestore(token,true)
+                    future.setException(IllegalStateException("Previous music no longer available"))
+                } else {
+                    val items=restored.items
+                    configureResume(player,restored)
+                    pendingResumeOrder=PendingResumeOrder(token,items.map { it.mediaId },restored.plan.shuffleOrder)
+                    // Media3 performs setMediaItems/prepare/play for a genuine explicit
+                    // request. Install the saved shuffle order only on that timeline.
+                    future.set(MediaSession.MediaItemsWithStartPosition(items,restored.plan.index,restored.plan.positionMs))
+                    handler.post { if(session!=null)completeExplicitResume(player) }
                 }
             }
             return future
@@ -297,10 +449,58 @@ class PlaybackService : MediaLibraryService() {
             return future
         }
         override fun onPlayerCommandRequest(session:MediaSession,controller:MediaSession.ControllerInfo,playerCommand:Int):Int {
-            if(playerCommand==Player.COMMAND_PLAY_PAUSE)Log.i("LocalMusicAuto","Play/pause command from "+controller.packageName)
+            when(playerCommand) {
+                Player.COMMAND_SET_MEDIA_ITEM,Player.COMMAND_CHANGE_MEDIA_ITEMS -> beginSelection()
+                Player.COMMAND_SET_SHUFFLE_MODE -> {
+                    if(session.player.mediaItemCount==0)shuffleChangedDuringStartup=true
+                    restoreGate.transportChanged()
+                }
+                Player.COMMAND_SET_REPEAT_MODE -> {
+                    if(session.player.mediaItemCount==0)repeatChangedDuringStartup=true
+                    restoreGate.transportChanged()
+                }
+                Player.COMMAND_PLAY_PAUSE -> {
+                    Log.i("LocalMusicAuto","Play/pause command from "+controller.packageName)
+                    if(session.player.mediaItemCount>0)restoreGate.transportChanged()
+                    else if(restoreGate.explicitPending) {
+                        // A second play/pause request while the old empty-player
+                        // resumption is in flight takes precedence (including pause).
+                        val token=restoreGate.token
+                        cancelPendingResume()
+                        restoreGate.finishRestore(token,true)
+                    }
+                }
+                Player.COMMAND_STOP -> {
+                    if(restoreGate.explicitPending) {
+                        val token=restoreGate.token
+                        cancelPendingResume()
+                        restoreGate.finishRestore(token,true)
+                    }
+                    restoreGate.transportChanged()
+                }
+                Player.COMMAND_SEEK_TO_DEFAULT_POSITION,
+                Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,Player.COMMAND_SEEK_TO_PREVIOUS,
+                Player.COMMAND_SEEK_TO_NEXT,Player.COMMAND_SEEK_TO_MEDIA_ITEM,
+                Player.COMMAND_SEEK_BACK,Player.COMMAND_SEEK_FORWARD -> restoreGate.transportChanged()
+            }
             return super.onPlayerCommandRequest(session,controller,playerCommand)
         }
+        override fun onPlayerInteractionFinished(session:MediaSession,controller:MediaSession.ControllerInfo,playerCommands:Player.Commands) {
+            // Direct queue mutations (e.g. clear/remove) have no onSetMediaItems callback.
+            // For asynchronous replacements, checkpoint only the installed queue.
+            if(restoreGate.selectionPending && !selectionAwaitingCallback &&
+                playerCommands.containsAny(Player.COMMAND_SET_MEDIA_ITEM,Player.COMMAND_CHANGE_MEDIA_ITEMS)) {
+                val expected=selectionExpectedQueue
+                if(expected==null || queueIds(session.player)==expected)
+                    finishSelection(restoreGate.token,true)
+            }
+            if(playerCommands.containsAny(Player.COMMAND_PLAY_PAUSE,Player.COMMAND_STOP,
+                    Player.COMMAND_SET_SHUFFLE_MODE,Player.COMMAND_SET_REPEAT_MODE))savePlayback()
+        }
         override fun onAddMediaItems(mediaSession:MediaSession,controller:MediaSession.ControllerInfo,mediaItems:List<MediaItem>):ListenableFuture<List<MediaItem>> {
+            val token=beginSelection()
+            selectionAwaitingCallback=true
             val future=SettableFuture.create<List<MediaItem>>()
             MusicRepository.scan(this@PlaybackService){result->
                 val snap=result.getOrNull()
@@ -309,11 +509,26 @@ class PlaybackService : MediaLibraryService() {
                     if(query!=null)voiceSelection(snap,query).first.map(MusicRepository::item)
                     else listOfNotNull(resolve(snap,item)?.let(MusicRepository::item))
                 }
-                future.set(items)
+                handler.post {
+                    if(!restoreGate.isSelection(token) || session==null) {
+                        future.setException(IllegalStateException("Superseded media selection"))
+                    } else if(future.isCancelled || items.isEmpty()) {
+                        finishSelection(token,false)
+                        if(!future.isDone)future.set(items)
+                    } else {
+                        selectionAwaitingCallback=false
+                        future.set(items)
+                        // Media3 applies additions before reporting interaction finished.
+                        // Do not checkpoint the previous queue while resolution is pending.
+                        handler.post { if(session!=null)finishSelection(token,items.isNotEmpty()) }
+                    }
+                }
             }
             return future
         }
         override fun onSetMediaItems(mediaSession:MediaSession,controller:MediaSession.ControllerInfo,mediaItems:List<MediaItem>,startIndex:Int,startPositionMs:Long):ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val token=beginSelection()
+            selectionAwaitingCallback=true
             val future=SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
             MusicRepository.scan(this@PlaybackService){result->
                 val snap=result.getOrNull()
@@ -349,11 +564,21 @@ class PlaybackService : MediaLibraryService() {
                     else->CarBrowse.inferQueueTitle(snap.tracks,snap.lists,tracks.map(Track::uri))
                 }
                 handler.post {
-                    if(items.isEmpty())future.setException(IllegalArgumentException("No matching playable items"))
-                    else {
+                    if(!restoreGate.isSelection(token) || session==null) {
+                        future.setException(IllegalStateException("Superseded media selection"))
+                    } else if(future.isCancelled || items.isEmpty()) {
+                        finishSelection(token,false)
+                        if(!future.isDone)future.setException(IllegalArgumentException("No matching playable items"))
+                    } else {
                         mediaSession.player.playlistMetadata=queueMetadata(title)
                         if(action)mediaSession.player.shuffleModeEnabled=parts!![2]=="shuffle"
+                        selectionExpectedQueue=items.map { it.mediaId }
+                        selectionAwaitingCallback=false
                         future.set(MediaSession.MediaItemsWithStartPosition(items,index.coerceIn(0,items.lastIndex),startPositionMs))
+                        handler.post {
+                            if(session!=null && restoreGate.isSelection(token) && queueIds(mediaSession.player)==selectionExpectedQueue)
+                                finishSelection(token,true)
+                        }
                     }
                 }
             }
