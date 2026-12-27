@@ -1,13 +1,13 @@
 plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
 android {
  namespace 'uk.rob.localmusic'
- compileSdk 35
+ compileSdk 36
  defaultConfig {
   applicationId 'uk.rob.localmusic'
   minSdk 28
   targetSdk 35
-  versionCode 10
-  versionName '0.6.1'
+  versionCode 11
+  versionName '0.6.2'
   testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
  }
  // Optional external development key, never stored in this repository.
@@ -21,7 +21,7 @@ android {
  kotlinOptions { jvmTarget = '17' }
 }
 dependencies {
- implementation 'androidx.media3:media3-exoplayer:1.6.1'
- implementation 'androidx.media3:media3-session:1.6.1'
+ implementation 'androidx.media3:media3-exoplayer:1.9.2'
+ implementation 'androidx.media3:media3-session:1.9.2'
  testImplementation 'junit:junit:4.13.2'
 }

@@ -15,7 +15,7 @@ A local-first music player for Android. Kotlin, AndroidX Media3 and ExoPlayer. N
 
 ## Build and run
 
-Requires JDK 17+, Android SDK platform 35 and Build Tools 35.0.0. Open in Android Studio, or from a terminal with ANDROID_HOME configured:
+Requires JDK 17+, Android SDK platform 36 and Build Tools 35.0.0. Open in Android Studio, or from a terminal with ANDROID_HOME configured:
 
 ```
 ./gradlew :app:assembleDebug :app:testDebugUnitTest
@@ -31,7 +31,7 @@ Android Auto renders the car interface, not the phone layout. Enable its develop
 
 ## Tests
 
-Unit tests cover FLAC custom tags, generated list rules, playlist order, UTF-8 BOM, Windows-style paths, rejecting ambiguous matches, stable navigation, and versioned snapshot round-tripping, root mismatch and corruption handling, plus ordered car browse sections and case/accent-insensitive search. Test phone and car behaviour while parked, including background controls and playback resumption. v0.3.1 was tested with the official Android Auto Desktop Head Unit: all four tabs, album artwork, track selection, playlist queue and automatic playback after reconnecting. Other head units and cold-start resumption still need further testing.
+Unit tests cover FLAC custom tags, generated list rules, playlist order, UTF-8 BOM, Windows-style paths, rejecting ambiguous matches, stable navigation, and versioned snapshot round-tripping, root mismatch and corruption handling, plus ordered car browse sections and case/accent-insensitive search. Test phone and car behaviour while parked, including background controls and playback resumption. v0.3.1 was tested with the official Android Auto Desktop Head Unit: all four tabs, album artwork, track selection, playlist queue and automatic playback after reconnecting. v0.6.1 car testing verified Play all, Shuffle all, selecting a song in a later numbered section without truncating the queue, and native search. v0.6.2 updates Media3 to 1.9.2 after reproducing a valid FLAC file stalling at the same timestamp with rapid READY/BUFFERING transitions in 1.6.1. Upstream [FLAC header-detection fix](https://github.com/androidx/media/issues/558) shipped in 1.9.0; replay passed the former stall point and resumed after simulator disconnect/reconnect. Other head units and cold-start resumption still need further testing.
 
 ## Roadmap
 
