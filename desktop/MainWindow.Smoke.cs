@@ -9,6 +9,20 @@ internal sealed partial class MainWindow
         try
         {
             var main=collections.First(c=>c.Title=="Fixture");
+            var longList=collections.First(c=>c.Title=="LongList");
+            SelectCollection(longList);
+            await player.StartCollection(longList,false,803);
+            var nav=navButtons[longList];
+            var queueSource=queueList.ItemsSource;
+            for(int i=0;i<24;i++)
+            {
+                SelectCollection(i%2==0?main:longList);
+                await Task.Delay(40);
+            }
+            Check("rapid playlist switches while playing",player.Index==803&&player.IsPlaying&&ReferenceEquals(nav,navButtons[longList])&&ReferenceEquals(queueSource,queueList.ItemsSource));
+            await player.Next();
+            Check("large queue next keeps native list source",player.Index==804&&ReferenceEquals(queueSource,queueList.ItemsSource));
+            await player.SetPlaying(false);
             Check("playlist order and duplicate",main.Members.Length==3 && main.Members[0]==main.Members[2],main.Members);
             Check("sidecar matched",main.Artwork is not null);
             SelectCollection(main);

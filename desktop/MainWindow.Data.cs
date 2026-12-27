@@ -124,39 +124,61 @@ internal sealed partial class MainWindow
     private async void SetHeroArtwork(CollectionCard card)
     {
         int version=++artVersion;
-        collectionArt.Source=Asset(card.IsLibrary?"Library":"Playlist",102).Source;
-        var art=await artCache.Cover(card.Artwork);
-        if(version==artVersion&&art is not null)collectionArt.Source=art;
+        var pixels=AssetPixels(102);
+        if(artCache.TryCover(card.Artwork,pixels,out var cached))
+        {
+            collectionArt.Source=cached??Asset(card.IsLibrary?"Library":"Playlist",102).Source;
+            return;
+        }
+        // Keep the old image until the new one is ready rather than flashing a placeholder.
+        var art=await artCache.Cover(card.Artwork,pixels);
+        if(!closed&&version==artVersion)collectionArt.Source=art??Asset(card.IsLibrary?"Library":"Playlist",102).Source;
     }
 
+    private CollectionCard[]? navCollections;
+    private readonly Dictionary<CollectionCard,Button> navButtons=new();
     private void BuildNavigation()
     {
-        navItems.Children.Clear();
-        foreach(var item in collections)
+        if(!ReferenceEquals(navCollections,collections))
         {
-            var row=new Grid{ColumnSpacing=10};
-            row.ColumnDefinitions.Add(AutoCol());row.ColumnDefinitions.Add(StarCol());
-            var im=Asset(item.IsLibrary?"Library":"Playlist",35);
-            Add(row,new Border{Child=im,CornerRadius=new CornerRadius(6),Width=35,Height=35});
-            var labels=Vertical(1);
-            labels.Children.Add(Text(item.Title,14,Ink,true));labels.Children.Add(Text(item.CountText,11,Muted));
-            Add(row,labels,0,1);
-            var active=item==current;
-            var nav=new Button
+            navCollections=collections;
+            navItems.Children.Clear();
+            navButtons.Clear();
+            foreach(var item in collections)
             {
-                Content=row,HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Stretch,
-                CornerRadius=new CornerRadius(8),Padding=new Thickness(8),BorderThickness=new Thickness(active?1:0),
-                BorderBrush=active?Blue:Transparent,Background=active?Surface:Transparent,
-                Foreground=Ink
-            };
-            nav.Click+=(_,_)=>SelectCollection(item);
-            navItems.Children.Add(nav);
-            _=PopulateNavArt(item,im);
+                var row=new Grid{ColumnSpacing=10};
+                row.ColumnDefinitions.Add(AutoCol());row.ColumnDefinitions.Add(StarCol());
+                var im=Asset(item.IsLibrary?"Library":"Playlist",35);
+                if(artCache.TryCover(item.Artwork,AssetPixels(35),out var cached)&&cached is not null)im.Source=cached;
+                Add(row,new Border{Child=im,CornerRadius=new CornerRadius(6),Width=35,Height=35});
+                var labels=Vertical(1);
+                labels.Children.Add(Text(item.Title,14,Ink,true));labels.Children.Add(Text(item.CountText,11,Muted));
+                Add(row,labels,0,1);
+                var nav=new Button
+                {
+                    Content=row,HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Stretch,
+                    CornerRadius=new CornerRadius(8),Padding=new Thickness(8),BorderThickness=new Thickness(1),
+                    Foreground=Ink
+                };
+                StyleButton(nav,false,true);
+                // Never remove/replace the button while its own native Click event is being dispatched.
+                nav.Click+=(_,_)=>dispatch.TryEnqueue(()=>{if(!closed&&collections.Contains(item))SelectCollection(item);});
+                navItems.Children.Add(nav);navButtons[item]=nav;
+                _=PopulateNavArt(item,im);
+            }
+        }
+        foreach(var pair in navButtons)
+        {
+            var active=pair.Key==current;
+            pair.Value.BorderBrush=active?Blue:Transparent;
+            pair.Value.Background=active?Surface:Transparent;
         }
     }
+
     private async Task PopulateNavArt(CollectionCard card,Image image)
     {
-        var art=await artCache.Cover(card.Artwork);if(art is not null)image.Source=art;
+        var art=await artCache.Cover(card.Artwork,AssetPixels(35));
+        if(!closed&&art is not null)image.Source=art;
     }
 
     private void SetEmpty()
@@ -247,12 +269,12 @@ internal sealed partial class MainWindow
         style.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty,HorizontalAlignment.Stretch));
         style.Setters.Add(new Setter(Control.PaddingProperty,new Thickness(0)));
         list.ItemContainerStyle=style;
-        list.ContainerContentChanging+=async(_,args)=>
+        list.ContainerContentChanging+=(_,args)=>
         {
             if(!args.InRecycleQueue&&args.Phase==0&&args.Item is TrackRow row&&!row.ArtRequested)
             {
                 row.ArtRequested=true;
-                try{row.Art=await artCache.TrackArt(row.Track);}catch{}
+                dispatch.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,async()=>{if(closed)return;try{var art=await artCache.TrackArt(row.Track);if(!closed)row.Art=art;}catch{}});
             }
         };
         return list;
@@ -266,8 +288,10 @@ internal sealed partial class MainWindow
         nowArtist.Text=track is null?"Select a track":$"{track.Artist} · {player.Title}";
         playbackButton.Content=new FontIcon{Glyph=player.IsPlaying?"\uE769":"\uE768",FontFamily=new FontFamily("Segoe Fluent Icons"),Foreground=White,FontSize=20};
         shuffleButton.Background=player.Shuffled?Blue:Surface;
+        StyleButton(shuffleButton,player.Shuffled);
         shuffleButton.Content=new FontIcon{Glyph="\uE8B1",FontFamily=new FontFamily("Segoe Fluent Icons"),Foreground=player.Shuffled?White:Ink};
         repeatButton.Background=player.RepeatMode>0?Blue:Surface;
+        StyleButton(repeatButton,player.RepeatMode>0);
         repeatButton.Content=Text(player.RepeatMode==1?"1":player.RepeatMode==2?"↻":"↻",20,player.RepeatMode>0?White:Ink,true);
         ToolTipService.SetToolTip(repeatButton,player.RepeatMode switch{1=>"Repeat one",2=>"Repeat all",_=>"Repeat off"});
         UpdateQueue();UpdateTime();
@@ -277,25 +301,48 @@ internal sealed partial class MainWindow
             if(track is not null)
             {
                 var art=await artCache.TrackArt(track);
-                if(lastTrackUri==track.Uri&&art is not null)playingArt.Source=art;
+                if(!closed&&lastTrackUri==track.Uri&&art is not null)playingArt.Source=art;
             }
         }
         UpdateQueue();UpdateTime();
     }
 
+    private TrackRow[] queueRows=[];
+    private int queueScrollVersion;
     private void UpdateQueue()
     {
-        if(ReferenceEquals(lastQueue,player.Queue)&&ReferenceEquals(lastOrder,player.Order)&&lastIndex==player.Index)return;
+        var newQueue=!ReferenceEquals(lastQueue,player.Queue)||!ReferenceEquals(lastOrder,player.Order);
+        if(!newQueue&&lastIndex==player.Index)return;
+        var previousIndex=lastIndex;
         lastQueue=player.Queue;lastOrder=player.Order;lastIndex=player.Index;
         queueTitle.Text=player.Current is null?"Not playing":player.Title;
         queueCount.Text=$"{player.Queue.Length:N0} tracks";
-        var rows=player.Order.Select((index,pos)=>new TrackRow(player.Queue[index],pos,index)
+        if(newQueue)
         {
-            ActiveMark=index==player.Index?"▶":""
-        }).ToArray();
-        queueList.ItemsSource=rows;
-        var active=rows.FirstOrDefault(r=>r.MemberIndex==player.Index);
-        if(active is not null){queueList.SelectedItem=active;queueList.ScrollIntoView(active);}
+            queueRows=player.Order.Select((index,pos)=>new TrackRow(player.Queue[index],pos,index)
+            {
+                ActiveMark=index==player.Index?"\u25B6":""
+            }).ToArray();
+            queueList.ItemsSource=queueRows;
+        }
+        else
+        {
+            var previous=queueRows.FirstOrDefault(r=>r.MemberIndex==previousIndex);
+            if(previous is not null)previous.ActiveMark="";
+            var currentRow=queueRows.FirstOrDefault(r=>r.MemberIndex==player.Index);
+            if(currentRow is not null)currentRow.ActiveMark="\u25B6";
+        }
+        // Do not force selection or virtualized layout from a playback/list event.
+        // Yield until the native ListView finishes its current event and layout;
+        // discard stale requests from rapid skips, reshuffles and view changes.
+        var active=queueRows.FirstOrDefault(r=>r.MemberIndex==player.Index);
+        var version=++queueScrollVersion;
+        if(active is not null)
+            dispatch.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,()=>
+            {
+                if(closed||version!=queueScrollVersion||!queueList.IsLoaded||queueList.ActualWidth<1)return;
+                try{queueList.ScrollIntoView(active);}catch(Exception e){System.Diagnostics.Debug.WriteLine(e);}
+            });
     }
 
     private bool lastPlaying;

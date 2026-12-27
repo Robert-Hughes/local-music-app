@@ -20,6 +20,7 @@ function New-SilentWav([string]$Path) {
 New-SilentWav (Join-Path $Folder 'First.wav')
 New-SilentWav (Join-Path $Folder 'Second.wav')
 [IO.File]::WriteAllText((Join-Path $Folder 'Fixture.m3u'),"#EXTM3U`r`nSecond.wav`r`nFirst.wav`r`nSecond.wav`r`n",[Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllLines((Join-Path $Folder "LongList.m3u8"),@("#EXTM3U")+@(0..980 | ForEach-Object {if($_%2){ "First.wav" } else { "Second.wav" }}),[Text.UTF8Encoding]::new($false))
 Add-Type -AssemblyName System.Drawing
 $bm=New-Object Drawing.Bitmap 180,180
 $g=[Drawing.Graphics]::FromImage($bm)

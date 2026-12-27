@@ -35,9 +35,25 @@ internal static class Theme
             if(label.Length>0)p.Children.Add(Text(label,14,primary?White:Ink,true));
             content=p;
         }
-        return new Button{Content=content,Background=primary?Blue:Surface,Foreground=primary?White:Ink,
-            BorderBrush=primary?Blue:Divider,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(8),
+        var button=new Button{Content=content,Background=primary?Blue:Surface,Foreground=primary?White:Ink,
+            BorderBrush=primary?Transparent:Divider,BorderThickness=new Thickness(primary?0:1),CornerRadius=new CornerRadius(9),
             Padding=new Thickness(14,9,14,9),VerticalAlignment=VerticalAlignment.Center};
+        StyleButton(button,primary);return button;
+    }
+    // Native WinUI Button states should use our palette, not the system
+    // defaults (which can wash out a cobalt primary action on hover).
+    public static void StyleButton(Button button,bool primary,bool navigation=false)
+    {
+        var over=new SolidColorBrush(Color(primary?"214DDB":"E7EDFF"));
+        var down=new SolidColorBrush(Color(primary?"0D29A7":"D3DFFF"));
+        button.Resources["ButtonBackgroundPointerOver"]=over;
+        button.Resources["ButtonBackgroundPressed"]=down;
+        button.Resources["ButtonBorderBrushPointerOver"]=primary?Blue:Divider;
+        button.Resources["ButtonBorderBrushPressed"]=Blue;
+        button.Resources["ButtonForegroundPointerOver"]=primary?White:Ink;
+        button.Resources["ButtonForegroundPressed"]=primary?White:Ink;
+        button.Resources["ButtonBackgroundDisabled"]=Sidebar;
+        button.Resources["ButtonForegroundDisabled"]=Muted;
     }
     public static Button Icon(string glyph,string tooltip,bool primary=false)
     {
@@ -49,6 +65,7 @@ internal static class Theme
         return b;
     }
     private static double rasterScale=1;
+    public static int AssetPixels(double size)=>(int)Math.Ceiling(size*rasterScale);
     public static Image Asset(string name,double size)
     {
         var first=VectorAssets.Create(name,(int)Math.Ceiling(size*rasterScale));

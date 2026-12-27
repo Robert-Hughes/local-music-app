@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Storage;
 using Windows.Storage.FileProperties;
+using Windows.Graphics.Imaging;
 
 namespace LocalMusic.Desktop;
 
@@ -17,7 +18,8 @@ public sealed class TrackRow : INotifyPropertyChanged
     public string Subtitle => $"{Track.Artist} · {Track.Album}";
     public string Duration => Track.DisplayDuration;
     public string Number => $"{Index+1:N0}";
-    public string ActiveMark { get; set; } = "";
+    private string activeMark="";
+    public string ActiveMark {get=>activeMark;set{if(activeMark==value)return;activeMark=value;PropertyChanged?.Invoke(this,new(nameof(ActiveMark)));}}
     private ImageSource? art;
     public ImageSource? Art {get=>art;set{art=value;PropertyChanged?.Invoke(this,new(nameof(Art)));}}
     public bool ArtRequested {get;set;}
@@ -33,10 +35,12 @@ internal sealed class ArtCache
     private readonly SemaphoreSlim throttle=new(4,4);
     private readonly Dictionary<string,Task<ImageSource?>> inFlight=new(StringComparer.OrdinalIgnoreCase);
     private string? root;
+    private readonly Dictionary<(string,long,long,int),ImageSource?> coverCache=new();
+    private readonly Dictionary<(string,long,long,int),Task<ImageSource?>> coverPending=new();
     public void SetRoot(string? value)
     {
         if(value==root)return;
-        root=value;cache.Clear();lru.Clear();coverNames.Clear();
+        root=value;cache.Clear();lru.Clear();coverNames.Clear();coverCache.Clear();
     }
 
     public async Task<ImageSource?> TrackArt(Track track)
@@ -111,10 +115,46 @@ internal sealed class ArtCache
         return null;
     }
 
-    public async Task<ImageSource?> Cover(PlaylistArt? art)
+    private static (string,long,long,int) Key(PlaylistArt art,int size)=>(art.Uri,art.Modified,art.Size,size);
+    public bool TryCover(PlaylistArt? art,int size,out ImageSource? image)
+    {
+        image=null;
+        return art is null||coverCache.TryGetValue(Key(art,size),out image);
+    }
+    public async Task<ImageSource?> Cover(PlaylistArt? art,int size)
     {
         if(art is null||root is null||!LibraryStore.IsUnderRoot(root,art.Uri))return null;
-        try{return await ReadFile(art.Uri,320);}catch{return null;}
+        var key=Key(art,size);
+        if(coverCache.TryGetValue(key,out var cached))return cached;
+        if(coverPending.TryGetValue(key,out var pending))return await pending;
+        pending=ReadCover(art.Uri,size);coverPending[key]=pending;
+        try
+        {
+            var result=await pending;coverCache[key]=result;
+            if(coverCache.Count>128)coverCache.Remove(coverCache.Keys.First());
+            return result;
+        }
+        finally{coverPending.Remove(key);}
+    }
+    private static async Task<ImageSource?> ReadCover(string path,int size)
+    {
+        try
+        {
+            var f=await StorageFile.GetFileFromPathAsync(path);
+            using var stream=await f.OpenReadAsync();
+            var decoder=await BitmapDecoder.CreateAsync(stream);
+            var scale=(double)size/Math.Max(decoder.PixelWidth,decoder.PixelHeight);
+            uint w=(uint)Math.Max(1,Math.Round(decoder.PixelWidth*scale));
+            uint h=(uint)Math.Max(1,Math.Round(decoder.PixelHeight*scale));
+            // Downsample the original art to the requested physical pixels in high
+            // quality before compositing, avoiding thumbnail aliasing.
+            using var bitmap=await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8,BitmapAlphaMode.Premultiplied,
+                new BitmapTransform{ScaledWidth=w,ScaledHeight=h,InterpolationMode=BitmapInterpolationMode.Fant},
+                ExifOrientationMode.RespectExifOrientation,ColorManagementMode.ColorManageToSRgb);
+            var result=new WriteableBitmap(bitmap.PixelWidth,bitmap.PixelHeight);
+            bitmap.CopyToBuffer(result.PixelBuffer);result.Invalidate();return result;
+        }
+        catch{return null;}
     }
 
     private static async Task<BitmapImage?> ReadFile(string path,int pixels)
