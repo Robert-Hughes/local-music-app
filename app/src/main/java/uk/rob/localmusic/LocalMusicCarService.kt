@@ -244,15 +244,10 @@ internal class MusicScreen(private val model: LocalMusicCarSession, val view: Vi
         else -> R.drawable.car_all
     })
 
-    private fun collection(id: String, title: String, count: Int) = Row.Builder()
-        .setTitle(title).addText("$count songs - tap to view")
-        .setImage(collectionArt(title), Row.IMAGE_TYPE_LARGE)
-        .setOnClickListener { go(View.Playlist(id, title)) }.apply {
-            if (count > 0 && model.ready) {
-                addAction(action("Play all", R.drawable.ic_play) { model.play("action/$id/play") })
-                addAction(action("Shuffle all", R.drawable.ic_shuffle) { model.play("action/$id/shuffle") })
-            }
-        }.build()
+    private fun collection(id: String, title: String, count: Int) = GridItem.Builder()
+        .setTitle(title).setText("$count songs")
+        .setImage(collectionArt(title), GridItem.IMAGE_TYPE_LARGE)
+        .setOnClickListener { go(View.Playlist(id, title)) }.build()
 
     private fun trackRow(track: Track, id: String, index: Int): Row =
         Row.Builder().setTitle(track.title).addText(track.artist)
@@ -265,8 +260,13 @@ internal class MusicScreen(private val model: LocalMusicCarSession, val view: Vi
             val h = header("Local Music", root = true, search = snap != null)
             if (snap == null || !model.ready) {
                 if (model.error != null) sectioned(h, listOf(plain(model.error!!))) else sectioned(h, emptyList(), true)
-            } else sectioned(h, model.orderedLists().map { collection(model.listId(it), it.name, it.tracks.size) } +
-                collection("tracks", "Library", snap.tracks.size))
+            } else SectionedItemTemplate.Builder().setHeader(h).setAlphabeticalIndexingAllowed(false).apply {
+                if (carContext.carAppApiLevel >= 9)
+                    setAlphabeticalIndexingStrategy(SectionedItemTemplate.ALPHABETICAL_INDEXING_DISABLED)
+                addSection(GridSection.Builder().setItemSize(GridSection.ITEM_SIZE_LARGE)
+                    .setItems(model.orderedLists().map { collection(model.listId(it), it.name, it.tracks.size) } +
+                        collection("tracks", "Library", snap.tracks.size)).build())
+            }.build()
         }
         is View.Playlist -> {
             val tracks = model.tracks(current.id)
@@ -278,7 +278,7 @@ internal class MusicScreen(private val model: LocalMusicCarSession, val view: Vi
                     .setOnClickListener { model.play("action/${current.id}/play") }.build()
                 rows += Row.Builder().setTitle("Shuffle all").setImage(icon(R.drawable.ic_shuffle), Row.IMAGE_TYPE_ICON)
                     .setOnClickListener { model.play("action/${current.id}/shuffle") }.build()
-                val direct = if(tracks.size + 2 <= limit) tracks.size else minOf(20, (limit - 5).coerceAtLeast(0))
+                val direct = if(tracks.size <= CarBrowse.SECTION_SIZE && tracks.size + 2 <= limit) tracks.size else minOf(CarBrowse.DIRECT_PREFIX, (limit - 5).coerceAtLeast(0))
                 (0 until direct).forEach { rows += trackRow(tracks[it], current.id, it) }
                 val groups = (direct until tracks.size step pageSize).map { it until minOf(it + pageSize, tracks.size) }
                 val remaining = (limit - rows.size).coerceAtLeast(1)
@@ -313,7 +313,8 @@ internal class MusicScreen(private val model: LocalMusicCarSession, val view: Vi
                     if (index < c.mediaItemCount) {
                         val md = c.getMediaItemAt(index).mediaMetadata
                         val current = index == c.currentMediaItemIndex
-                        rows += Row.Builder().setTitle((if(current) "Playing: " else "") + md.title?.toString().orEmpty())
+                        rows += Row.Builder().setTitle(md.title?.toString().orEmpty())
+                            .apply { if(current) setEndImage(icon(R.drawable.ic_play), Row.IMAGE_TYPE_EXTRA_SMALL) }
                             .addText("${start + offset + 1} / ${queue.size} - " + md.artist?.toString().orEmpty())
                             .setImage(md.artworkUri?.let { CarIcon.Builder(IconCompat.createWithContentUri(it)).build() } ?: icon(R.drawable.ic_music), Row.IMAGE_TYPE_SMALL)
                             .setOnClickListener { c.seekToDefaultPosition(index); c.play(); model.showPlayback() }.build()
