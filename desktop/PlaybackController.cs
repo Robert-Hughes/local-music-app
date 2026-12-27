@@ -98,9 +98,9 @@ internal sealed class PlaybackController : IDisposable
         return Run(async()=>
         {
         if(selected.Length==0)return;
+        var selectedOrder=shuffle?MakeShuffle(selected.Length,startMember):Enumerable.Range(0,selected.Length).ToArray();
         queue=selected;
-        title=collection.Title;shuffled=shuffle;
-        order=shuffle?MakeShuffle(queue.Length,startMember):NaturalOrder();
+        title=collection.Title;shuffled=shuffle;order=selectedOrder;
         index=startMember??order[0];undo=null;checkpointable=true;
         await Load(index,0,true);Save();
         });
@@ -163,7 +163,9 @@ internal sealed class PlaybackController : IDisposable
     });
     public Task ToggleShuffle()=>Run(async()=>
     {
-        shuffled=!shuffled;order=shuffled?MakeShuffle(queue.Length,index>=0?index:null):NaturalOrder();
+        var nextShuffled=!shuffled;
+        var nextOrder=nextShuffled?MakeShuffle(queue.Length,index>=0?index:null):NaturalOrder();
+        shuffled=nextShuffled;order=nextOrder;
         UndoEvent(new{action="invalidate"});checkpointable=true;Save();Changed?.Invoke();
         await Task.CompletedTask;
     });
@@ -173,11 +175,13 @@ internal sealed class PlaybackController : IDisposable
     });
 
     private int[] NaturalOrder()=>Enumerable.Range(0,queue.Length).ToArray();
-    private static int[] MakeShuffle(int count,int? startIndex)
-    {
-        var seed=BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(8));
-        return NativeCore.Call<int[]>("shuffle_order",new{count,seed,startIndex});
-    }
+    private static int[] MakeShuffle(int count,int? startIndex)=>
+        ShuffleWithSeed(count,BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(8)),startIndex);
+
+    // ABI seed is signed i64, just like Kotlin Long. Reinterpret all random
+    // bits without overflow rather than emitting an invalid JSON u64.
+    internal static int[] ShuffleWithSeed(int count,ulong seedBits,int? startIndex)=>
+        NativeCore.Call<int[]>("shuffle_order",new{count,seed=unchecked((long)seedBits),startIndex});
 
     private async Task Load(int next,long position,bool play)
     {

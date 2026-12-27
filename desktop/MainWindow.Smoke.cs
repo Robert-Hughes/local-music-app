@@ -22,6 +22,28 @@ internal sealed partial class MainWindow
                 var center=((size/2)*size+size/2)*4;
                 Check($"art {size}px high-quality filter and rounded alpha",art.PixelWidth==size&&art.PixelHeight==size&&pixels[3]==0&&pixels[center+3]==255&&pixels[center]>=95&&pixels[center]<=160&&Enumerable.Range(0,size*size).Any(i=>pixels[i*4+3]>0&&pixels[i*4+3]<255),new{size,center=pixels[center],corner=pixels[3]});
             }
+            var offNormal=TransportToggle.StateBackground(false,false,false).Color;
+            var offHover=TransportToggle.StateBackground(false,true,false).Color;
+            var offDown=TransportToggle.StateBackground(false,true,true).Color;
+            var onNormal=TransportToggle.StateBackground(true,false,false).Color;
+            var onHover=TransportToggle.StateBackground(true,true,false).Color;
+            var onDown=TransportToggle.StateBackground(true,true,true).Color;
+            Check("toggle normal hover pressed palettes remain distinct",new[]{offNormal,offHover,offDown,onNormal,onHover,onDown}.Distinct().Count()==6&&
+                offNormal==Theme.Surface.Color&&onNormal==Theme.Blue.Color&&
+                TransportToggle.StateBackground(true,true,true,false).Color==Theme.Sidebar.Color);
+            var seeds=new List<ulong>{0,1,(ulong)long.MaxValue,1UL<<63,10876658190481744199UL,ulong.MaxValue};
+            var random=new Random(20261227);var bytes=new byte[8];
+            for(int i=0;i<128;i++){random.NextBytes(bytes);seeds.Add(BitConverter.ToUInt64(bytes)|1UL<<63);}
+            for(int i=0;i<128;i++){random.NextBytes(bytes);seeds.Add(BitConverter.ToUInt64(bytes));}
+            bool valid=true;
+            foreach(var seed in seeds)
+            {
+                var perm=PlaybackController.ShuffleWithSeed(97,seed,42);
+                var direct=NativeCore.Call<int[]>("shuffle_order",new{count=97,seed=unchecked((long)seed),startIndex=42});
+                valid&=perm.Length==97&&perm.Distinct().Count()==97&&perm[0]==42&&perm.SequenceEqual(direct)&&
+                    perm.SequenceEqual(PlaybackController.ShuffleWithSeed(97,seed,42));
+            }
+            Check("signed i64 shuffle seed boundaries and fuzz",valid,new{count=seeds.Count,highBits=seeds.Count(x=>x>long.MaxValue)});
             var main=collections.First(c=>c.Title=="Fixture");
             var longList=collections.First(c=>c.Title=="LongList");
             SelectCollection(longList);
@@ -95,8 +117,17 @@ internal sealed partial class MainWindow
             catch(Exception e){Check("Windows SMTC integration",false,e.Message);}
             await player.ToggleShuffle();
             Check("shared shuffle permutation",player.Shuffled&&player.Order.Length==3&&player.Order.Distinct().Count()==3,player.Order);
+            Check("shuffle selected icon and accessibility",shuffleButton.Mode==1&&ReferenceEquals(shuffleButton.Foreground,Theme.White));
+            await player.ToggleShuffle();
+            Check("shuffle unselected icon and natural order",shuffleButton.Mode==0&&ReferenceEquals(shuffleButton.Foreground,Theme.Ink)&&player.Order.SequenceEqual(new[]{0,1,2}));
+            await player.ToggleShuffle();
             await player.ChangeRepeat();
-            Check("repeat mode",player.RepeatMode==1,player.RepeatMode);
+            Check("repeat one selected",player.RepeatMode==1&&repeatButton.Mode==1&&ReferenceEquals(repeatButton.Foreground,Theme.White));
+            await player.ChangeRepeat();
+            Check("repeat all selected",player.RepeatMode==2&&repeatButton.Mode==2&&ReferenceEquals(repeatButton.Foreground,Theme.White));
+            await player.ChangeRepeat();
+            Check("repeat off unselected",player.RepeatMode==0&&repeatButton.Mode==0&&ReferenceEquals(repeatButton.Foreground,Theme.Ink));
+            await player.ChangeRepeat();
             // Leave the actual state on disk for a separate process to verify.
             await player.Seek(2350);
             await Task.Delay(250);

@@ -287,13 +287,8 @@ internal sealed partial class MainWindow
         nowTitle.Text=track?.Title??"Nothing playing";
         nowArtist.Text=track is null?"Select a track":$"{track.Artist} · {player.Title}";
         UpdateTransport();
-        shuffleButton.Background=player.Shuffled?Blue:Surface;
-        StyleButton(shuffleButton,player.Shuffled);
-        shuffleButton.Content=new FontIcon{Glyph="\uE8B1",FontFamily=new FontFamily("Segoe Fluent Icons"),Foreground=player.Shuffled?White:Ink};
-        repeatButton.Background=player.RepeatMode>0?Blue:Surface;
-        StyleButton(repeatButton,player.RepeatMode>0);
-        repeatButton.Content=Text(player.RepeatMode==1?"1":player.RepeatMode==2?"↻":"↻",20,player.RepeatMode>0?White:Ink,true);
-        ToolTipService.SetToolTip(repeatButton,player.RepeatMode switch{1=>"Repeat one",2=>"Repeat all",_=>"Repeat off"});
+        shuffleButton.SetMode(player.Shuffled?1:0);
+        repeatButton.SetMode(player.RepeatMode);
         UpdateQueue();UpdateTime();
         if(lastTrackUri!=track?.Uri)
         {

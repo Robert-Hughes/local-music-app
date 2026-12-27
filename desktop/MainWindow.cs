@@ -52,7 +52,8 @@ internal sealed partial class MainWindow : Window
     private ListView trackList=null!,queueList=null!;
     private Image collectionArt=null!,playingArt=null!;
     private Button folderButton=null!,refreshButton=null!,playCollection=null!,shuffleCollection=null!;
-    private Button playbackButton=null!,shuffleButton=null!,repeatButton=null!,queueButton=null!;
+    private Button playbackButton=null!,queueButton=null!;
+    private TransportToggle shuffleButton=null!,repeatButton=null!;
     private Slider timeline=null!;
     private TextBlock emptyText=null!;
     private IReadOnlyList<TrackRow> visibleRows=Array.Empty<TrackRow>();
@@ -194,11 +195,11 @@ internal sealed partial class MainWindow : Window
         labels.Children.Add(nowTitle);labels.Children.Add(nowArtist);playing.Children.Add(labels);Add(grid,playing);
         var center=Vertical(4);center.HorizontalAlignment=HorizontalAlignment.Stretch;
         var controls=Horizontal(12);controls.HorizontalAlignment=HorizontalAlignment.Center;
-        shuffleButton=Icon("\uE8B1","Shuffle");shuffleButton.Click+=async(_,_)=>await player.ToggleShuffle();
+        shuffleButton=new TransportToggle(false);shuffleButton.Click+=async(_,_)=>await player.ToggleShuffle();
         var previous=Icon("\uE892","Previous track / rewind");previous.Click+=async(_,_)=>await player.Previous();
         playbackButton=Icon("\uE768","Play or pause",true);playbackButton.Width=50;playbackButton.Click+=async(_,_)=>await player.Toggle();
         var next=Icon("\uE893","Next track");next.Click+=async(_,_)=>await player.Next();
-        repeatButton=Icon("\uE8EE","Repeat mode");repeatButton.Click+=async(_,_)=>await player.ChangeRepeat();
+        repeatButton=new TransportToggle(true);repeatButton.Click+=async(_,_)=>await player.ChangeRepeat();
         foreach(var b in new[]{shuffleButton,previous,playbackButton,next,repeatButton})controls.Children.Add(b);
         center.Children.Add(controls);
         var seekGrid=new Grid{ColumnSpacing=10};
