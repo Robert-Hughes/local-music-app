@@ -259,7 +259,7 @@ internal class MusicScreen(private val model: LocalMusicCarSession, val view: Vi
 
     private fun trackRow(track: Track, id: String, index: Int): Row =
         Row.Builder().setTitle(track.title).addText(track.artist)
-            .setImage(CarIcon.Builder(IconCompat.createWithContentUri(Artwork.uri(track))).build(), Row.IMAGE_TYPE_SMALL)
+            .setImage(CarIcon.Builder(IconCompat.createWithContentUri(Artwork.uri(track))).build(), Row.IMAGE_TYPE_LARGE)
             .setOnClickListener { model.play("browse/$id/$index/" + Artwork.id(track.uri)) }.build()
 
     override fun onGetTemplate(): Template = when(val current = view) {
@@ -324,7 +324,7 @@ internal class MusicScreen(private val model: LocalMusicCarSession, val view: Vi
                         rows += Row.Builder().setTitle(md.title?.toString().orEmpty())
                             .apply { if(current) setEndImage(icon(R.drawable.car_queue_current), Row.IMAGE_TYPE_SMALL) }
                             .addText("${start + offset + 1} / ${queue.size} - " + md.artist?.toString().orEmpty())
-                            .setImage(md.artworkUri?.let { CarIcon.Builder(IconCompat.createWithContentUri(it)).build() } ?: icon(R.drawable.ic_music), Row.IMAGE_TYPE_SMALL)
+                            .setImage(md.artworkUri?.let { CarIcon.Builder(IconCompat.createWithContentUri(it)).build() } ?: icon(R.drawable.ic_music), Row.IMAGE_TYPE_LARGE)
                             .setOnClickListener { c.seekToDefaultPosition(index); c.play(); model.showPlayback() }.build()
                     }
                 }

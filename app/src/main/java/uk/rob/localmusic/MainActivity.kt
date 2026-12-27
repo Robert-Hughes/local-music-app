@@ -41,6 +41,7 @@ class MainActivity:Activity(){
     private var scanToken=0
     private var currentList="Main"
     private var libraryMode=false
+    private var homeMode=true
     private var visibleTracks:List<Track> = emptyList()
     private var query=""
     private var ratingFilter=false
@@ -62,8 +63,8 @@ class MainActivity:Activity(){
     private lateinit var tabs:LinearLayout
     private lateinit var tabScroll:HorizontalScrollView
     private lateinit var sectionTitle:TextView
-    private lateinit var playlistsNav:TextView
-    private lateinit var libraryNav:TextView
+    private lateinit var detailBack:LinearLayout
+    private lateinit var homeCaption:TextView
     private lateinit var playlistHero:FrameLayout
     private lateinit var playlistActions:LinearLayout
     private lateinit var librarySummary:TextView
@@ -104,12 +105,13 @@ class MainActivity:Activity(){
         val uri=data?.data?:return
         try{
             contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            MusicRepository.setRoot(this,uri);Artwork.clear();heroKey=null;snapshot=null;visibleTracks=emptyList();adapter.notifyDataSetChanged();scan(true)
+            MusicRepository.setRoot(this,uri);Artwork.clear();heroKey=null;snapshot=null;visibleTracks=emptyList();adapter.notifyDataSetChanged();showHome();scan(true)
         }catch(e:Exception){status.text="Could not open folder: ${e.message}"}
     }
     override fun onCreate(state:Bundle?){
         super.onCreate(state)
         currentList=state?.getString("list")?:getPreferences(0).getString("list","Main")?:"Main"
+        homeMode=state?.getBoolean("homeMode",true)?:true
         libraryMode=state?.getBoolean("libraryMode")?:getPreferences(0).getBoolean("library_view",currentList=="Everything")
         if(currentList=="Everything" && !getPreferences(0).contains("library_view"))currentList="Main"
         query=state?.getString("query")?:"";searchOpen=state?.getBoolean("search")?:false
@@ -122,12 +124,12 @@ class MainActivity:Activity(){
     }
     override fun onSaveInstanceState(out:Bundle){
         super.onSaveInstanceState(out)
-        out.putString("list",currentList);out.putString("query",query);out.putBoolean("libraryMode",libraryMode)
+        out.putString("list",currentList);out.putString("query",query);out.putBoolean("libraryMode",libraryMode);out.putBoolean("homeMode",homeMode)
         out.putBoolean("rating",ratingFilter);out.putBoolean("christmas",christmasFilter);out.putBoolean("expanded",expanded);out.putBoolean("search",searchOpen)
     }
     @Deprecated("Back handling for compatibility")
     override fun onBackPressed(){
-        if(expanded&&!wide){expanded=false;applyLayout()}else if(searchOpen){toggleSearch(false)}else if(libraryMode){setLibraryMode(false)}else super.onBackPressed()
+        if(expanded&&!wide){expanded=false;applyLayout()}else if(searchOpen){toggleSearch(false)}else if(!homeMode){showHome()}else super.onBackPressed()
     }
     override fun onStart(){
         super.onStart()
@@ -203,19 +205,23 @@ class MainActivity:Activity(){
         root.addView(body,LinearLayout.LayoutParams(-1,0,1f))
         library=vertical()
         body.addView(library,if(wide)LinearLayout.LayoutParams(0,-1,1.15f)else LinearLayout.LayoutParams(-1,0,1f))
-        val nav=horizontal().apply{background=rounded(rule,24);setPadding(dp(3),dp(3),dp(3),dp(3))}
-        fun navButton(title:String,action:()->Unit)=label(title,15f,ink,true).apply{
-            gravity=Gravity.CENTER;isFocusable=true;setOnClickListener{action()}
+        detailBack=horizontal().apply {
+            addView(icon(R.drawable.ic_back,"Back to collections",48){showHome()})
+            addView(label("Collections",15f,blue,true))
+            contentDescription="Back to collections";isFocusable=true;setOnClickListener{showHome()}
         }
-        playlistsNav=navButton("Playlists"){setLibraryMode(false)}
-        libraryNav=navButton("Library"){setLibraryMode(true)}
-        nav.addView(playlistsNav,LinearLayout.LayoutParams(0,dp(38),1f))
-        nav.addView(libraryNav,LinearLayout.LayoutParams(0,dp(38),1f))
-        library.addView(nav,LinearLayout.LayoutParams(-1,-2));gap(library,11)
-        sectionTitle=label("PLAYLISTS",34f,ink,true,true).apply{letterSpacing=-.025f}
+        library.addView(detailBack,LinearLayout.LayoutParams(-1,dp(48)))
+        sectionTitle=label("YOUR MUSIC",36f,ink,true,true).apply{letterSpacing=-.025f}
         library.addView(sectionTitle);gap(library,8)
-        tabScroll=HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=true;isFillViewport=true;overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS}
-        tabs=horizontal();tabScroll.addView(tabs,FrameLayout.LayoutParams(-2,-2));library.addView(tabScroll,LinearLayout.LayoutParams(-1,-2))
+        homeCaption=label("Choose a collection to play or explore",14f,muted)
+        library.addView(homeCaption,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(15)})
+        tabScroll=HorizontalScrollView(this).apply{
+            isHorizontalScrollBarEnabled=true;isFillViewport=false;overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            clipToPadding=false;setPadding(0,0,dp(10),dp(10))
+        }
+        tabs=horizontal().apply{gravity=Gravity.TOP}
+        tabScroll.addView(tabs,FrameLayout.LayoutParams(-2,-2))
+        library.addView(tabScroll,LinearLayout.LayoutParams(-1,-2))
         gap(library,12)
         searchBox=EditText(this).apply{
             hint="Search songs, artists or tags";setHintTextColor(muted);setTextColor(ink);textSize=14f
@@ -296,6 +302,7 @@ class MainActivity:Activity(){
         root.requestFocus()
     }
     private fun toggleSearch(show:Boolean){
+        if(show && homeMode) openDetail(null)
         searchOpen=show;searchBox.visibility=if(show)View.VISIBLE else View.GONE
         if(show){searchBox.requestFocus();(getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(searchBox,InputMethodManager.SHOW_IMPLICIT)}
         else{(getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(searchBox.windowToken,0);searchBox.setText("");root.requestFocus()}
@@ -306,14 +313,12 @@ class MainActivity:Activity(){
             menu.add(0,3,0,"Rated 3 or above").setCheckable(true).isChecked=ratingFilter
             menu.add(0,4,0,"Christmas tracks only").setCheckable(true).isChecked=christmasFilter
             menu.add(0,6,0,"View queue")
-            menu.add(0,7,0,"Switch playlist")
             setOnMenuItemClickListener{item->when(item.itemId){
                 1->chooseFolder()
                 2->{Artwork.clear();heroKey=null;scan(true)}
-                3->{ratingFilter=!ratingFilter;showTracks()}
-                4->{christmasFilter=!christmasFilter;showTracks()}
+                3->{if(homeMode)openDetail(null);ratingFilter=!ratingFilter;showTracks()}
+                4->{if(homeMode)openDetail(null);christmasFilter=!christmasFilter;showTracks()}
                 6->showQueue()
-                7->showPlaylistPicker()
             };true};show()
         }
     }
@@ -424,67 +429,105 @@ class MainActivity:Activity(){
             }.onFailure{refreshing=false;status.text="Could not read library: ${it.message}"}
         }}
     }
-    private fun playlistNames():List<String> = LibraryCore.playlistNames(snapshot?.lists.orEmpty())
-    private fun setLibraryMode(enabled:Boolean){
-        libraryMode=enabled
-        getPreferences(0).edit().putBoolean("library_view",enabled).putString("list",currentList).apply()
+    private fun openDetail(collection:HomeCollection?) {
+        homeMode=false
+        libraryMode=collection==null || collection.isLibrary
+        if(!libraryMode)currentList=collection!!.title
+        getPreferences(0).edit().putBoolean("library_view",libraryMode).putString("list",currentList).apply()
         showLists();showTracks()
     }
-    private fun choosePlaylist(name:String){
-        currentList=name
-        setLibraryMode(false)
+
+    private fun showHome() {
+        if(searchOpen)toggleSearch(false)
+        homeMode=true
+        showLists();showTracks()
     }
-    private fun showPlaylistPicker(){
-        val names=playlistNames()
-        AlertDialog.Builder(this).setTitle("Switch playlist")
-            .setSingleChoiceItems(names.toTypedArray(),names.indexOf(currentList)){dialog,which->
-                choosePlaylist(names[which]);dialog.dismiss()
-            }.setNegativeButton("Cancel",null).show()
+
+    /** Three independent, labelled, 48dp+ touch targets over the artwork. */
+    private fun cardAction(title:String,res:Int,description:String,primary:Boolean=false,click:()->Unit)=vertical().apply{
+        gravity=Gravity.CENTER;background=ripple(if(primary)blue else paper,10)
+        val tone=if(primary)Color.WHITE else ink
+        addView(ImageView(this@MainActivity).apply{
+            setImageResource(res);setColorFilter(tone);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        },LinearLayout.LayoutParams(dp(23),dp(23)))
+        gap(this,3)
+        addView(label(title,10f,tone,true).apply{
+            gravity=Gravity.CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        })
+        contentDescription=description;isFocusable=true;setOnClickListener{click()}
     }
+
+    private fun collectionCard(collection:HomeCollection,width:Int):FrameLayout {
+        val tile=FrameLayout(this).apply{
+            background=rounded(rule,12);clipToOutline=true
+            contentDescription="View "+collection.title
+            isFocusable=true;setOnClickListener{openDetail(collection)}
+        }
+        val image=ImageView(this).apply{
+            setImageResource(if(collection.isLibrary)R.drawable.car_library else R.drawable.car_playlist)
+            scaleType=ImageView.ScaleType.CENTER_CROP
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        tile.addView(image,FrameLayout.LayoutParams(-1,-1))
+        collection.artwork?.let{artwork ->
+            Artwork.loadPlaylist(this,artwork,dp(width).coerceIn(128,640)){bitmap ->
+                if(!isDestroyed&&bitmap!=null)image.setImageBitmap(bitmap)
+            }
+        }
+        val shade=View(this).apply{
+            background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(0x00000000,0x22000000,0xDF0A1226.toInt(),0xF10A1226.toInt()))
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        tile.addView(shade,FrameLayout.LayoutParams(-1,-1))
+        val bottom=vertical().apply{setPadding(dp(13),0,dp(13),dp(12))}
+        bottom.addView(label(collection.title,25f,Color.WHITE,true,true).apply{
+            maxLines=1;ellipsize=TextUtils.TruncateAt.END
+        })
+        gap(bottom,3)
+        bottom.addView(label(if(collection.isLibrary)"ALL INDEXED MUSIC · "+collection.tracks.size+" SONGS" else collection.tracks.size.toString()+" SONGS",11f,Color.WHITE,true).apply{
+            letterSpacing=.05f;maxLines=1;ellipsize=TextUtils.TruncateAt.END
+        })
+        gap(bottom,11)
+        val actions=horizontal()
+        actions.addView(cardAction("PLAY",R.drawable.ic_play,"Play all "+collection.title,true){playCollection(collection,false)},LinearLayout.LayoutParams(0,dp(56),1f))
+        gap(actions,7)
+        actions.addView(cardAction("SHUFFLE",R.drawable.ic_shuffle,"Shuffle all "+collection.title){playCollection(collection,true)},LinearLayout.LayoutParams(0,dp(56),1f))
+        gap(actions,7)
+        actions.addView(cardAction("VIEW",R.drawable.ic_chevron,"View "+collection.title){openDetail(collection)},LinearLayout.LayoutParams(0,dp(56),1f))
+        bottom.addView(actions,LinearLayout.LayoutParams(-1,-2))
+        tile.addView(bottom,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
+        return tile
+    }
+
     private fun showLists(){
-        sectionTitle.text=if(libraryMode)"LIBRARY" else "PLAYLISTS"
-        fun updateNav(button:TextView,selected:Boolean){
-            button.background=ripple(if(selected)blue else rule,21)
-            button.setTextColor(if(selected)Color.WHITE else ink)
-            button.isSelected=selected
-        }
-        updateNav(playlistsNav,!libraryMode);updateNav(libraryNav,libraryMode)
-        tabScroll.visibility=if(libraryMode)View.GONE else View.VISIBLE
-        playlistHero.visibility=if(libraryMode)View.GONE else View.VISIBLE
-        playlistActions.visibility=if(libraryMode)View.GONE else View.VISIBLE
-        librarySummary.visibility=if(libraryMode)View.VISIBLE else View.GONE
+        detailBack.visibility=if(homeMode)View.GONE else View.VISIBLE
+        sectionTitle.text=if(homeMode)"YOUR MUSIC" else "LIBRARY"
+        sectionTitle.visibility=if(homeMode||libraryMode)View.VISIBLE else View.GONE
+        homeCaption.visibility=if(homeMode)View.VISIBLE else View.GONE
+        tabScroll.visibility=if(homeMode)View.VISIBLE else View.GONE
+        searchBox.visibility=if(!homeMode&&searchOpen)View.VISIBLE else View.GONE
+        playlistHero.visibility=if(!homeMode&&!libraryMode)View.VISIBLE else View.GONE
+        playlistActions.visibility=if(!homeMode&&!libraryMode)View.VISIBLE else View.GONE
+        librarySummary.visibility=if(!homeMode&&libraryMode)View.VISIBLE else View.GONE
+        trackFrame.visibility=if(homeMode)View.GONE else View.VISIBLE
+        if(!homeMode)return
+        val oldX=tabScroll.scrollX
         tabs.removeAllViews()
-        val names=playlistNames()
-        var selectedTab:View?=null
-        names.forEachIndexed{index,n->
-            val selected=n==currentList
-            val tab=vertical().apply{
-                gravity=Gravity.CENTER;setPadding(dp(6),0,dp(6),0)
-                background=ripple(paper,3);isFocusable=true;isSelected=selected
-                contentDescription="Playlist: $n"
-            }
-            val name=label(n,15f,if(selected)blue else ink,selected).apply{
-                gravity=Gravity.CENTER;maxLines=1;ellipsize=TextUtils.TruncateAt.END
-            }
-            // Fixed intrinsic widths avoid MATCH_PARENT text causing the first
-            // WRAP_CONTENT tab to consume the whole unbounded scroll viewport.
-            val width=maxOf(dp(64),kotlin.math.ceil(name.paint.measureText(n)).toInt()+dp(20))
-            tab.addView(name,LinearLayout.LayoutParams(-1,dp(30)))
-            tab.addView(View(this).apply{background=rounded(if(selected)blue else Color.TRANSPARENT,2)},LinearLayout.LayoutParams(-1,dp(3)))
-            tab.setOnClickListener{choosePlaylist(n)}
-            tabs.addView(tab,LinearLayout.LayoutParams(width,dp(44),1f))
-            if(selected)selectedTab=tab
-            if(index!=names.lastIndex)tabs.addView(ruleView(),LinearLayout.LayoutParams(dp(1),dp(17)))
+        val snap=snapshot?:return
+        val available=if(wide)(resources.configuration.screenWidthDp*.53f).toInt()-44 else resources.configuration.screenWidthDp-66
+        val cardWidth=available.coerceIn(208,250)
+        val cardHeight=minOf(cardWidth,(resources.configuration.screenHeightDp-(if(wide)155 else 220)).coerceAtLeast(170))
+        PhoneHome.collections(snap).forEachIndexed{index,collection->
+            if(index>0)gap(tabs,12)
+            tabs.addView(collectionCard(collection,cardWidth),LinearLayout.LayoutParams(dp(cardWidth),dp(cardHeight)))
         }
-        selectedTab?.let{tab->tabScroll.post{
-            val left=tab.left;val right=tab.right
-            if(left<tabScroll.scrollX)tabScroll.smoothScrollTo(left,0)
-            else if(right>tabScroll.scrollX+tabScroll.width)tabScroll.smoothScrollTo(right-tabScroll.width,0)
-        }}
+        tabScroll.post{tabScroll.scrollTo(oldX,0)}
     }
+
     private fun showTracks(resetScroll:Boolean=true){
         if(!::trackList.isInitialized)return
         val snap=snapshot?:return
+        if(homeMode){visibleTracks=emptyList();adapter.notifyDataSetChanged();status.text=snap.tracks.size.toString()+" indexed songs"+if(refreshing)" · Checking for changes…" else "";return}
         val priorIndex=trackList.firstVisiblePosition
         val priorUri=visibleTracks.getOrNull(priorIndex)?.uri
         val priorTop=trackList.getChildAt(0)?.top?:0
@@ -550,13 +593,32 @@ class MainActivity:Activity(){
         }
     }
     private fun togglePlayback(){
-        controller?.let{if(it.isPlaying)it.pause()else if(it.mediaItemCount>0)it.play()else startList(false)}
+        controller?.let{
+            if(it.isPlaying)it.pause()
+            else if(it.mediaItemCount>0)it.play()
+            else if(homeMode) {
+                snapshot?.let{snap ->
+                    val collections=PhoneHome.collections(snap)
+                    (collections.firstOrNull{!it.isLibrary&&it.title==currentList} ?: collections.lastOrNull())?.let{playCollection(it,false)}
+                }
+            }else startList(false)
+        }
     }
-    private fun startTrack(position:Int){
-        val c=controller?:return;if(visibleTracks.isEmpty())return
-        val source=(if(libraryMode)"Library" else currentList) +
-            if(query.isNotBlank()||ratingFilter||christmasFilter)" (filtered)" else ""
-        val items=visibleTracks.mapIndexed { i,track ->
+
+    /** Home actions intentionally queue the complete collection without moving the browsing view. */
+    private fun playCollection(collection:HomeCollection,shuffled:Boolean){
+        if(collection.tracks.isEmpty())return
+        if(!collection.isLibrary){
+            currentList=collection.title
+            getPreferences(0).edit().putString("list",currentList).apply()
+        }
+        playTracks(collection.tracks,collection.title,if(shuffled)collection.tracks.indices.random()else 0,shuffled)
+    }
+
+    private fun playTracks(tracks:List<Track>,source:String,position:Int,shuffled:Boolean?=null){
+        val c=controller?:return;if(tracks.isEmpty()||position !in tracks.indices)return
+        if(shuffled!=null)c.shuffleModeEnabled=shuffled
+        val items=tracks.mapIndexed { i,track ->
             val item=MusicRepository.item(track)
             if(i==0)item.buildUpon().setRequestMetadata(item.requestMetadata.buildUpon()
                 .setExtras(Bundle().apply{putString(CarBrowse.QUEUE_SOURCE_KEY,source)}).build()).build()
@@ -564,10 +626,16 @@ class MainActivity:Activity(){
         }
         c.setMediaItems(items,position,0L);c.prepare();c.play()
     }
+
+    private fun detailSource()=(if(libraryMode)"Library" else currentList)+
+        if(query.isNotBlank()||ratingFilter||christmasFilter)" (filtered)" else ""
+
+    private fun startTrack(position:Int)=playTracks(visibleTracks,detailSource(),position)
     private fun startList(shuffled:Boolean){
-        val c=controller?:return;if(visibleTracks.isEmpty())return
-        c.shuffleModeEnabled=shuffled;startTrack(if(shuffled)visibleTracks.indices.random()else 0)
+        if(visibleTracks.isEmpty())return
+        playTracks(visibleTracks,detailSource(),if(shuffled)visibleTracks.indices.random()else 0,shuffled)
     }
+
     private fun showQueue(){
         val c=controller?:return
         val titles=Array(c.mediaItemCount){i->c.getMediaItemAt(i).mediaMetadata.title?.toString()?:"Track ${i+1}"}
