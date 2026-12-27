@@ -46,6 +46,7 @@ internal sealed partial class MainWindow
             Check("signed i64 shuffle seed boundaries and fuzz",valid,new{count=seeds.Count,highBits=seeds.Count(x=>x>long.MaxValue)});
             var main=collections.First(c=>c.Title=="Fixture");
             var longList=collections.First(c=>c.Title=="LongList");
+            Check("native scrolling placeholders disabled and viewports opaque",!trackList.ShowsScrollingPlaceholders&&!queueList.ShowsScrollingPlaceholders&&ReferenceEquals(trackList.Background,Theme.Paper)&&ReferenceEquals(queueList.Background,Theme.Surface));
             var stress=collections.First(c=>c.Title=="ArtStress");
             SelectCollection(stress);
             await player.StartCollection(stress,false,500);

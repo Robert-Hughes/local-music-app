@@ -262,10 +262,13 @@ internal sealed partial class MainWindow
 """;
     private ListView CreateList(bool queue=false)
     {
+        bool legacy=Program.Argument("--scroll-capture") is not null&&Environment.GetCommandLineArgs().Contains("--scroll-placeholder-baseline");
         var list=new ListView
         {
             SelectionMode=ListViewSelectionMode.Single,IsItemClickEnabled=false,CanDragItems=false,
-            Background=Transparent,ItemTemplate=(DataTemplate)XamlReader.Load(queue?QueueTemplate:RowTemplate)
+            // WinUI otherwise deliberately replaces item templates with temporary grey surfaces during fast panning.
+            ShowsScrollingPlaceholders=legacy,
+            Background=legacy?Transparent:queue?Surface:Paper,ItemTemplate=(DataTemplate)XamlReader.Load(queue?QueueTemplate:RowTemplate)
         };
         var style=new Style(typeof(ListViewItem));
         style.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty,HorizontalAlignment.Stretch));
@@ -274,6 +277,7 @@ internal sealed partial class MainWindow
         // No item entrance/reposition animations while the native recycler
         // reuses containers; avoid a grey transient from default hover styling.
         list.ItemContainerTransitions=new TransitionCollection();
+        if(!legacy)list.Loaded+=(_,_)=>SetScrollBackground(list,queue?Surface:Paper);
         list.Resources["ListViewItemBackgroundPointerOver"]=Transparent;
         list.Resources["ListViewItemBackgroundPressed"]=Sidebar;
         list.Resources["ListViewItemBackgroundSelected"]=new SolidColorBrush(Color("E7EDFF"));
@@ -319,6 +323,15 @@ internal sealed partial class MainWindow
         return list;
     }
 
+    private static void SetScrollBackground(DependencyObject node,Brush background)
+    {
+        // An opaque matching viewport and panel never expose default grey
+        // between recycled containers, even if the renderer skips a frame.
+        if(node is ScrollViewer viewer)viewer.Background=background;
+        if(node is ItemsStackPanel panel)panel.Background=background;
+        for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)
+            SetScrollBackground(VisualTreeHelper.GetChild(node,i),background);
+    }
     private CancellationTokenSource? nowArtCancel;
     private async void PlayerChanged()
     {

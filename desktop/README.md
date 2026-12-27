@@ -37,3 +37,13 @@ This creates isolated generated silent WAV fixtures and a playlist with a duplic
 - `MainWindow`: native Windows controls, virtualized track and queue rows, responsive Paper & Ink layout, local filesystem folder picker, Windows artwork thumbnails and explicit subpixel coverage for built-in vector icons.
 
 Current scope: local Windows filesystem folders; x64 builds. Media formats are subject to installed Windows codecs. Native C# WinUI rendering is separate from Android UI by design. Cross-device state synchronization, installers/signing, editing music tags, and playback on platforms other than Windows/Android are not included.
+
+### Optional temporal scroll diagnostic
+
+The normal ListView configuration disables the framework's default scrolling placeholders and uses an opaque, matching paper viewport. To investigate compositor flicker using an isolated test profile, start the app with the following diagnostic flags and press F8 while it has focus:
+
+```powershell
+LocalMusic.Desktop.exe --state-dir "C:\path\to\isolated\state" --library "C:\path\to\fixture" --skip-smtc --scroll-capture "C:\path\to\scroll.avi" --scroll-capture-auto
+```
+
+The optional auto flag continuously exercises both native ScrollViewer controls for an 11-second repeatable stress test; omit it to scroll manually during the recording. The app captures only its own window via Windows Graphics Capture (no audio, monitor or unrelated app capture). It writes a local MJPEG AVI and JSON of per-frame viewport grey-pixel ratios and changing frame counts. Use `--scroll-placeholder-baseline` together with the capture flags to A/B the old WinUI default placeholder/transparent viewport configuration. No recording runs by default. Store outputs in ignored build/test folders; do not commit personal music artwork or recordings.

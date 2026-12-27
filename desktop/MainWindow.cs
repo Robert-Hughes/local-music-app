@@ -216,6 +216,7 @@ internal sealed partial class MainWindow : Window
     private void ToggleQueue(){queueVisible=!queueVisible;queueColumn.Width=queueVisible&&rootGrid.ActualWidth>=1040?new GridLength(300):new GridLength(0);}
     private async void RootKeyDown(object sender,KeyRoutedEventArgs e)
     {
+        if(e.Key==VirtualKey.F8&&Program.Argument("--scroll-capture") is string path){e.Handled=true;await CaptureScrollVideo(path);return;}
         if(e.OriginalSource is TextBox || e.OriginalSource is ButtonBase || e.OriginalSource is Slider)return;
         if(e.Key==VirtualKey.Space){e.Handled=true;await player.Toggle();}
     }
