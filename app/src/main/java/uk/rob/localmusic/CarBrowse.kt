@@ -6,8 +6,19 @@ import java.util.Locale
 /** Order-preserving browsing and search shared by media-browser and voice requests. */
 object CarBrowse {
     const val SECTION_SIZE = 100
+    const val DIRECT_PREFIX = 20
+
+    fun directCount(size: Int): Int =
+        if (size <= SECTION_SIZE) size.coerceAtLeast(0) else DIRECT_PREFIX
+
+    /** Keep the first 20 songs directly accessible, then use aligned numbered ranges. */
     fun sections(size: Int): List<IntRange> =
-        (0 until size step SECTION_SIZE).map { it until minOf(it + SECTION_SIZE, size) }
+        if (size <= SECTION_SIZE) emptyList()
+        else listOf(DIRECT_PREFIX until SECTION_SIZE) +
+            (SECTION_SIZE until size step SECTION_SIZE).map { it until minOf(it + SECTION_SIZE, size) }
+
+    fun section(size:Int,start:Int):IntRange? =
+        sections(size).firstOrNull{it.first == start}
 
     private fun normalized(text: String): String =
         Normalizer.normalize(text, Normalizer.Form.NFD)

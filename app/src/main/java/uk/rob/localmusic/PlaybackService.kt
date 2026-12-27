@@ -16,6 +16,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
 import org.json.JSONArray
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
@@ -46,6 +47,32 @@ class PlaybackService : MediaLibraryService() {
             .putBoolean("shuffle",player.shuffleModeEnabled)
             .putInt("repeat",player.repeatMode).apply()
     }
+    // Standard Media3 commands, with icons representing the current playback modes.
+    // Android Auto chooses placement (transport row or overflow) for these preferences.
+    private fun modeButtons(player:Player):List<CommandButton> {
+        val shuffle=player.shuffleModeEnabled
+        val repeat=player.repeatMode
+        val repeatIcon=when(repeat) {
+            Player.REPEAT_MODE_ONE->CommandButton.ICON_REPEAT_ONE
+            Player.REPEAT_MODE_ALL->CommandButton.ICON_REPEAT_ALL
+            else->CommandButton.ICON_REPEAT_OFF
+        }
+        val repeatLabel=when(repeat) {
+            Player.REPEAT_MODE_ONE->"Repeat one"
+            Player.REPEAT_MODE_ALL->"Repeat all"
+            else->"Repeat off"
+        }
+        return listOf(
+            CommandButton.Builder(if(shuffle)CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
+                .setDisplayName(if(shuffle)"Shuffle on" else "Shuffle off")
+                .setPlayerCommand(Player.COMMAND_SET_SHUFFLE_MODE,!shuffle)
+                .setSlots(CommandButton.SLOT_BACK_SECONDARY,CommandButton.SLOT_OVERFLOW).build(),
+            CommandButton.Builder(repeatIcon)
+                .setDisplayName(repeatLabel)
+                .setPlayerCommand(Player.COMMAND_SET_REPEAT_MODE,(repeat+1)%3)
+                .setSlots(CommandButton.SLOT_FORWARD_SECONDARY,CommandButton.SLOT_OVERFLOW).build()
+        )
+    }
     override fun onCreate() {
         super.onCreate()
         val player=ExoPlayer.Builder(this).build().apply {
@@ -56,7 +83,8 @@ class PlaybackService : MediaLibraryService() {
         }
         val launch=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        session=MediaLibrarySession.Builder(this,player,Callback()).setSessionActivity(launch).build()
+        session=MediaLibrarySession.Builder(this,player,Callback()).setSessionActivity(launch)
+            .setMediaButtonPreferences(modeButtons(player)).build()
         player.addListener(object:Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int) {
                 Log.i("LocalMusicAuto","PlayWhenReady=$playWhenReady reason=$reason")
@@ -74,6 +102,8 @@ class PlaybackService : MediaLibraryService() {
                 Log.w("LocalMusicAuto","Playback error code="+error.errorCodeName)
             }
             override fun onEvents(player:Player,events:Player.Events) {
+                if(events.containsAny(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,Player.EVENT_REPEAT_MODE_CHANGED))
+                    session?.setMediaButtonPreferences(modeButtons(player))
                 if(events.containsAny(Player.EVENT_TIMELINE_CHANGED,Player.EVENT_MEDIA_ITEM_TRANSITION,
                         Player.EVENT_POSITION_DISCONTINUITY,Player.EVENT_PLAY_WHEN_READY_CHANGED,
                         Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,Player.EVENT_REPEAT_MODE_CHANGED))savePlayback()
@@ -112,9 +142,8 @@ class PlaybackService : MediaLibraryService() {
         val tracks=listFor(snap,id)
         if(tracks.isEmpty())return emptyList()
         val actions=listOf(action(id,"Play all",false),action(id,"Shuffle all",true))
-        val entries=if(tracks.size<=CarBrowse.SECTION_SIZE)
-            tracks.mapIndexed{i,t->scopedItem(t,id,i)}
-        else CarBrowse.sections(tracks.size).map{range->
+        val entries=(0 until CarBrowse.directCount(tracks.size)).map{i->scopedItem(tracks[i],id,i)} +
+            CarBrowse.sections(tracks.size).map{range->
             folder("range/$id/${range.first}", "Songs ${range.first+1}–${range.last+1}",
                 "${range.count()} songs",MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
         }
@@ -188,8 +217,7 @@ class PlaybackService : MediaLibraryService() {
                         val id=parts.getOrNull(1).orEmpty()
                         val start=parts.getOrNull(2)?.toIntOrNull()?:-1
                         val tracks=listFor(snap,id)
-                        if(start !in tracks.indices || start%CarBrowse.SECTION_SIZE!=0)emptyList()
-                        else (start until minOf(start+CarBrowse.SECTION_SIZE,tracks.size)).map{i->scopedItem(tracks[i],id,i)}
+                        CarBrowse.section(tracks.size,start)?.map{i->scopedItem(tracks[i],id,i)}.orEmpty()
                     }
                     else->emptyList()
                 }

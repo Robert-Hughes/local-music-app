@@ -9,11 +9,23 @@ class CarBrowseTest {
     @Test fun sectionsPreserveEveryIndex() {
         val sections=CarBrowse.sections(981)
         assertEquals(10,sections.size)
-        assertEquals(0..99,sections.first())
+        assertEquals(20,CarBrowse.directCount(981))
+        assertEquals(20..99,sections.first())
         assertEquals(900..980,sections.last())
-        assertEquals((0 until 981).toList(),sections.flatMap{it.toList()})
+        assertEquals((0 until 981).toList(),(0 until CarBrowse.directCount(981)).toList()+sections.flatMap{it.toList()})
         assertTrue(CarBrowse.sections(0).isEmpty())
-        assertEquals(listOf(0..99),CarBrowse.sections(100))
+        assertEquals(100,CarBrowse.directCount(100))
+        assertTrue(CarBrowse.sections(100).isEmpty())
+        assertEquals(listOf(20..99,100..100),CarBrowse.sections(101))
+        assertEquals(20..99,CarBrowse.section(101,20))
+        assertEquals(100..100,CarBrowse.section(101,100))
+        assertNull(CarBrowse.section(981,0))
+        assertNull(CarBrowse.section(981,21))
+    }
+    @Test fun directPrefixAndSectionsNeverOverlapOrMissSongs() {
+        for(size in listOf(0,1,20,50,99,100,101,199,200,201,981,1060)) {
+            assertEquals((0 until size).toList(),(0 until CarBrowse.directCount(size)).toList()+CarBrowse.sections(size).flatMap{it.toList()})
+        }
     }
     @Test fun searchKeepsOriginalOrderAndDuplicates() {
         val a=track("Zebra","Alice");val b=track("Apple","Alice")
