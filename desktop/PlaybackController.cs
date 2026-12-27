@@ -200,14 +200,23 @@ internal sealed class PlaybackController : IDisposable
         finally{serial.Release();}
     }
 
+    private Track[]? checkpointQueue,checkpointLibrary;
+    private string[]? checkpointIds,checkpointStable;
     private void Save()
     {
         if(!checkpointable||index<0||queue.Length==0||opening||root is null)return;
         try
         {
-            var ids=queue.Select(t=>t.Uri).ToArray();
-            var stable=NativeCore.Call<string[]?>("portable_queue",new{ids,tracks=library});
-            state.Write("playback.json",new PlaybackCheckpoint(ids,index,Position,title,shuffled,repeat,order,stable,root));
+            // The queue's portable IDs depend on immutable queue/library snapshots,
+            // not the player position. Avoid serializing the entire library on each
+            // periodic playback checkpoint.
+            if(!ReferenceEquals(checkpointQueue,queue)||!ReferenceEquals(checkpointLibrary,library))
+            {
+                var ids=queue.Select(t=>t.Uri).ToArray();
+                checkpointStable=NativeCore.Call<string[]?>("portable_queue",new{ids,tracks=library});
+                checkpointIds=ids;checkpointQueue=queue;checkpointLibrary=library;
+            }
+            state.Write("playback.json",new PlaybackCheckpoint(checkpointIds!,index,Position,title,shuffled,repeat,order,checkpointStable,root));
             nextSave=DateTime.UtcNow.AddSeconds(10);
         }
         catch(Exception e){Error?.Invoke("Could not save playback: "+e.Message);}
@@ -215,7 +224,7 @@ internal sealed class PlaybackController : IDisposable
 
     public void Tick()
     {
-        if(DateTime.UtcNow>=nextSave){Save();nextSave=DateTime.UtcNow.AddSeconds(10);engine.UpdateSystemTimeline();}
+        if(DateTime.UtcNow>=nextSave){if(desiredPlay)Save();nextSave=DateTime.UtcNow.AddSeconds(10);engine.UpdateSystemTimeline();}
     }
 
     public void Dispose()

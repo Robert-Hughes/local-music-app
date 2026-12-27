@@ -78,7 +78,7 @@ internal sealed partial class MainWindow : Window
         searchTimer.Tick+=(_,_)=>RefreshTracks();
         seekTimer=dispatch.CreateTimer();seekTimer.Interval=TimeSpan.FromMilliseconds(180);seekTimer.IsRepeating=false;
         seekTimer.Tick+=async(_,_)=>{if(pendingSeek is long p){pendingSeek=null;await player.Seek(p);}};
-        Closed+=(_,_)=>{closed=true;ReleaseSearch();cancellation?.Cancel();ticker.Stop();searchTimer.Stop();seekTimer.Stop();player.Dispose();};
+        Closed+=(_,_)=>{closed=true;nowArtCancel?.Cancel();artCache.SetRoot(null);ReleaseSearch();cancellation?.Cancel();ticker.Stop();searchTimer.Stop();seekTimer.Stop();player.Dispose();};
         rootGrid.Loaded+=async(_,_)=>{await Initialize();};
     }
 

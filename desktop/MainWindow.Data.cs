@@ -4,6 +4,8 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media.Animation;
 using static LocalMusic.Desktop.Theme;
 
 namespace LocalMusic.Desktop;
@@ -199,7 +201,7 @@ internal sealed partial class MainWindow
             bool filter=matches is not null;
             visibleRows=current.Members.Select((track,position)=>(track,position))
                 .Where(p=>matches?.Contains(p.track)??true)
-                .Select(p=>new TrackRow(snapshot.Tracks[p.track],p.position,p.position)).ToArray();
+                .Select(p=>CreateRow(snapshot.Tracks[p.track],p.position,p.position,false)).ToArray();
             trackList.ItemsSource=visibleRows;
             emptyText.Text=filter?"No matching songs":"No songs in this collection";
             emptyText.Visibility=visibleRows.Count==0?Visibility.Visible:Visibility.Collapsed;
@@ -269,17 +271,55 @@ internal sealed partial class MainWindow
         style.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty,HorizontalAlignment.Stretch));
         style.Setters.Add(new Setter(Control.PaddingProperty,new Thickness(0)));
         list.ItemContainerStyle=style;
+        // No item entrance/reposition animations while the native recycler
+        // reuses containers; avoid a grey transient from default hover styling.
+        list.ItemContainerTransitions=new TransitionCollection();
+        list.Resources["ListViewItemBackgroundPointerOver"]=Transparent;
+        list.Resources["ListViewItemBackgroundPressed"]=Sidebar;
+        list.Resources["ListViewItemBackgroundSelected"]=new SolidColorBrush(Color("E7EDFF"));
+        list.Resources["ListViewItemBackgroundSelectedPointerOver"]=new SolidColorBrush(Color("D3DFFF"));
+        list.Resources["ListViewItemBackgroundSelectedPressed"]=new SolidColorBrush(Color("D3DFFF"));
+        var jobs=new Dictionary<SelectorItem,CancellationTokenSource>();
+        list.Unloaded+=(_,_)=>{foreach(var job in jobs.Values)job.Cancel();jobs.Clear();};
         list.ContainerContentChanging+=(_,args)=>
         {
-            if(!args.InRecycleQueue&&args.Phase==0&&args.Item is TrackRow row&&!row.ArtRequested)
+            if(args.Phase!=0&&!args.InRecycleQueue)return;
+            var container=args.ItemContainer;
+            if(jobs.Remove(container,out var old))old.Cancel();
+            if(closed||args.InRecycleQueue||args.Item is not TrackRow row||row.ArtLoaded)return;
+            var size=AssetPixels(queue?36:44);var radius=AssetPixels(queue?5:6);
+            var cts=new CancellationTokenSource();jobs[container]=cts;
+            bool Current()=>!closed&&!cts.IsCancellationRequested&&
+                jobs.TryGetValue(container,out var job)&&ReferenceEquals(job,cts)&&
+                ReferenceEquals(list.ItemFromContainer(container),row);
+            if(!dispatch.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,async()=>
             {
-                row.ArtRequested=true;
-                dispatch.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,async()=>{if(closed)return;try{var art=await artCache.TrackArt(row.Track,AssetPixels(queue?36:44),AssetPixels(queue?5:6));if(!closed)row.Art=art;}catch{}});
-            }
+                try
+                {
+                    if(!Current())return;
+                    if(!artCache.TryTrackArt(row.Track,size,radius,out var art))
+                    {
+                        // Coalesce short-lived rows during high-speed scrolling.
+                        // Recycled containers cancel before opening the file.
+                        await Task.Delay(65,cts.Token);
+                        if(!Current())return;
+                        art=await artCache.TrackArt(row.Track,size,radius,cts.Token);
+                    }
+                    if(Current()){row.Art=art;row.ArtLoaded=true;}
+                }
+                catch(OperationCanceledException){}
+                catch(Exception e){System.Diagnostics.Debug.WriteLine(e);}
+                finally
+                {
+                    if(jobs.TryGetValue(container,out var job)&&ReferenceEquals(job,cts))jobs.Remove(container);
+                    cts.Dispose();
+                }
+            })){jobs.Remove(container);cts.Dispose();}
         };
         return list;
     }
 
+    private CancellationTokenSource? nowArtCancel;
     private async void PlayerChanged()
     {
         if(closed)return;
@@ -292,16 +332,39 @@ internal sealed partial class MainWindow
         UpdateQueue();UpdateTime();
         if(lastTrackUri!=track?.Uri)
         {
-            lastTrackUri=track?.Uri;playingArt.Source=Asset("Playlist",64).Source;
-            if(track is not null)
+            lastTrackUri=track?.Uri;nowArtCancel?.Cancel();
+            if(track is null){playingArt.Source=Asset("Playlist",64).Source;return;}
+            if(artCache.TryTrackArt(track,AssetPixels(64),AssetPixels(8),out var cached))
+                playingArt.Source=cached??Asset("Playlist",64).Source;
+            else
             {
-                var art=await artCache.TrackArt(track,AssetPixels(64),AssetPixels(8));
-                if(!closed&&lastTrackUri==track.Uri&&art is not null)playingArt.Source=art;
+                playingArt.Source=Asset("Playlist",64).Source;
+                var cts=new CancellationTokenSource();nowArtCancel=cts;
+                try
+                {
+                    var art=await artCache.TrackArt(track,AssetPixels(64),AssetPixels(8),cts.Token);
+                    if(!closed&&!cts.IsCancellationRequested&&lastTrackUri==track.Uri&&art is not null)playingArt.Source=art;
+                }
+                catch(OperationCanceledException){}
+                finally{if(ReferenceEquals(nowArtCancel,cts))nowArtCancel=null;cts.Dispose();}
             }
         }
         UpdateQueue();UpdateTime();
     }
 
+    private TrackRow CreateRow(Track track,int position,int member,bool queue)
+    {
+        var row=new TrackRow(track,position,member);
+        if(artCache.TryTrackArt(track,AssetPixels(queue?36:44),AssetPixels(queue?5:6),out var art))
+        {row.Art=art;row.ArtLoaded=true;}
+        return row;
+    }
+    private TrackRow CreateQueueRow(int index,int pos)
+    {
+        var row=CreateRow(player.Queue[index],pos,index,true);
+        row.ActiveMark=index==player.Index?"\u25B6":"";
+        return row;
+    }
     private TrackRow[] queueRows=[];
     private int queueScrollVersion;
     private void UpdateQueue()
@@ -314,10 +377,7 @@ internal sealed partial class MainWindow
         queueCount.Text=$"{player.Queue.Length:N0} tracks";
         if(newQueue)
         {
-            queueRows=player.Order.Select((index,pos)=>new TrackRow(player.Queue[index],pos,index)
-            {
-                ActiveMark=index==player.Index?"\u25B6":""
-            }).ToArray();
+            queueRows=player.Order.Select((index,pos)=>CreateQueueRow(index,pos)).ToArray();
             queueList.ItemsSource=queueRows;
         }
         else
@@ -359,11 +419,14 @@ internal sealed partial class MainWindow
         UpdateTransport();
         var position=pendingSeek??player.Position;
         var total=player.Duration;
-        elapsed.Text=TimeSpan.FromMilliseconds(Math.Max(0,position)).ToString(@"m\:ss");
-        duration.Text=TimeSpan.FromMilliseconds(Math.Max(0,total)).ToString(@"m\:ss");
+        var elapsedText=TimeSpan.FromMilliseconds(Math.Max(0,position)).ToString(@"m\:ss");
+        if(elapsed.Text!=elapsedText)elapsed.Text=elapsedText;
+        var durationText=TimeSpan.FromMilliseconds(Math.Max(0,total)).ToString(@"m\:ss");
+        if(duration.Text!=durationText)duration.Text=durationText;
         updatingSlider=true;
-        timeline.Maximum=Math.Max(1,total);timeline.IsEnabled=player.Current is not null&&total>0;
-        timeline.Value=Math.Clamp(position,0,timeline.Maximum);
+        var max=Math.Max(1,total);if(timeline.Maximum!=max)timeline.Maximum=max;
+        var enabled=player.Current is not null&&total>0;if(timeline.IsEnabled!=enabled)timeline.IsEnabled=enabled;
+        var value=Math.Clamp(position,0,timeline.Maximum);if(Math.Abs(timeline.Value-value)>.5)timeline.Value=value;
         updatingSlider=false;
     }
 

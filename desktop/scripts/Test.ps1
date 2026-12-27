@@ -1,8 +1,8 @@
 [CmdletBinding()]
-param()
+param([string]$Executable,[switch]$SkipSmtc)
 $ErrorActionPreference='Stop'
 $desktop=Split-Path $PSScriptRoot -Parent
-$exe=Join-Path $desktop 'bin\x64\Release\net10.0-windows10.0.26100.0\win-x64\LocalMusic.Desktop.exe'
+$exe=if($Executable){(Resolve-Path $Executable).Path}else{Join-Path $desktop 'bin\x64\Release\net10.0-windows10.0.26100.0\win-x64\LocalMusic.Desktop.exe'}
 if(!(Test-Path $exe)){throw 'Run Build.ps1 first'}
 $test=Join-Path $desktop ('build\tests\'+[guid]::NewGuid().ToString('N'))
 $fixture=Join-Path $test 'fixture'
@@ -12,7 +12,9 @@ $null=New-Item -ItemType Directory $test -Force
 $report=Join-Path $test 'smoke.json'
 $restore=Join-Path $test 'restore.json'
 function Start-MusicTest([string]$mode,[string]$file){
-    Start-Process $exe -ArgumentList @('--library',('"{0}"' -f $fixture),'--state-dir',('"{0}"' -f $profile),$mode,('"{0}"' -f $file)) -PassThru
+    $arguments=@('--library',('"{0}"' -f $fixture),'--state-dir',('"{0}"' -f $profile),$mode,('"{0}"' -f $file))
+    if($SkipSmtc){$arguments+="--skip-smtc"}
+    Start-Process $exe -ArgumentList $arguments -PassThru
 }
 $p=Start-MusicTest '--smoke-log' $report
 try{

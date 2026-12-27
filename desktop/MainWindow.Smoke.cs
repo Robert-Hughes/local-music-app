@@ -46,6 +46,57 @@ internal sealed partial class MainWindow
             Check("signed i64 shuffle seed boundaries and fuzz",valid,new{count=seeds.Count,highBits=seeds.Count(x=>x>long.MaxValue)});
             var main=collections.First(c=>c.Title=="Fixture");
             var longList=collections.First(c=>c.Title=="LongList");
+            var stress=collections.First(c=>c.Title=="ArtStress");
+            SelectCollection(stress);
+            await player.StartCollection(stress,false,500);
+            await player.SetPlaying(false);
+            var trackSource=trackList.ItemsSource;
+            var stressQueueSource=queueList.ItemsSource;
+            var intervals=new List<double>();
+            var stopwatch=System.Diagnostics.Stopwatch.StartNew();
+            for(int jump=0;jump<42;jump++)
+            {
+                trackList.ScrollIntoView(visibleRows[(jump*137)%visibleRows.Count]);
+                queueList.ScrollIntoView(queueRows[(jump*151)%queueRows.Length]);
+                var started=stopwatch.Elapsed.TotalMilliseconds;
+                await Task.Delay(20);
+                intervals.Add(stopwatch.Elapsed.TotalMilliseconds-started);
+            }
+            // Settle on known rows and verify visible track artwork identity.
+            trackList.ScrollIntoView(visibleRows[0]);queueList.ScrollIntoView(queueRows[0]);
+            await Task.Delay(1500);
+            var realized=Enumerable.Range(0,visibleRows.Count)
+                .Where(i=>trackList.ContainerFromIndex(i) is not null).ToArray();
+            var verified=0;var wrong=0;
+            foreach(var i in realized)
+            {
+                if(visibleRows[i].Art is not Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap art)continue;
+                var name=visibleRows[i].Track.Title;
+                if(!int.TryParse(name.Split('-').Last(),out var id))continue;
+                byte[] pixels=new byte[art.PixelWidth*art.PixelHeight*4];
+                using(var buffer=art.PixelBuffer.AsStream())buffer.ReadExactly(pixels);
+                int center=((art.PixelHeight/2)*art.PixelWidth+art.PixelWidth/2)*4;
+                if(Math.Abs(pixels[center+2]-(20+id*2))<=6&&Math.Abs(pixels[center+1]-(id*5)%256)<=6&&Math.Abs(pixels[center]-(id*7)%256)<=6)verified++;
+                else wrong++;
+            }
+            Check("981-row fast list and queue scroll keeps sources virtualized",ReferenceEquals(trackSource,trackList.ItemsSource)&&
+                ReferenceEquals(stressQueueSource,queueList.ItemsSource)&&realized.Length>0&&realized.Length<180,
+                new{rows=visibleRows.Count,realized=realized.Length,maxDelayMs=intervals.Max(),medianDelayMs=intervals.Order().ElementAt(intervals.Count/2)});
+            Check("recycled rows keep correct unique artwork",verified>0&&wrong==0,new{verified,wrong});
+            var targets=stress.Members.Take(64).Select(i=>snapshot!.Tracks[i]).ToArray();
+            using(var cancel=new CancellationTokenSource())
+            {
+                var jobs=targets.Select(t=>artCache.TrackArt(t,50,7,cancel.Token)).ToArray();
+                await Task.Delay(12);cancel.Cancel();
+                try{await Task.WhenAll(jobs);}catch(OperationCanceledException){}
+                Check("obsolete art work is cancelled",jobs.Any(t=>t.IsCanceled)&&artCache.Diagnostics.Cancelled>0,
+                    new{cancelled=jobs.Count(t=>t.IsCanceled),stats=artCache.Diagnostics});
+            }
+            var fetched=await artCache.TrackArt(targets[0],51,7);
+            var cachedAgain=await artCache.TrackArt(targets[0],51,7);
+            Check("visible art cache reuse and bounded work",fetched is not null&&ReferenceEquals(fetched,cachedAgain)&&
+                artCache.Diagnostics.MaxActive<=4&&artCache.Diagnostics.Entries<=2048&&artCache.Diagnostics.Bytes<=24*1024*1024,
+                artCache.Diagnostics);
             SelectCollection(longList);
             await player.StartCollection(longList,false,803);
             var nav=navButtons[longList];
@@ -92,7 +143,7 @@ internal sealed partial class MainWindow
             Check("undo next restores original position",player.Index==0&&Math.Abs(player.Position-departure)<500,new{player.Index,player.Position,departure});
             // Ask the actual Windows media-session API to route commands to our
             // registered SMTC session; do not inject global hardware key events.
-            try
+            if(!Environment.GetCommandLineArgs().Contains("--skip-smtc"))try
             {
                 var manager=await Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
                 var session=manager.GetSessions().FirstOrDefault(x=>x.SourceAppUserModelId.Contains("LocalMusic.Desktop",StringComparison.OrdinalIgnoreCase));

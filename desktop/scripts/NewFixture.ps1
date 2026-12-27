@@ -40,3 +40,22 @@ try {
     }
     $checker.Save((Join-Path $Folder 'cover.png'),[Drawing.Imaging.ImageFormat]::Png)
 }finally{$checker.Dispose()}
+# 96 distinct cover identities across a 981-row playlist for recycler stress.
+$stress=Join-Path $Folder 'stress'
+New-Item -ItemType Directory $stress | Out-Null
+$entries=@()
+for($i=0;$i -lt 96;$i++){
+    $id=$i.ToString('000')
+    $dir=Join-Path $stress $id
+    New-Item -ItemType Directory $dir | Out-Null
+    $wav=Join-Path $dir ("Track-"+$id+".wav")
+    New-Item -ItemType HardLink -Path $wav -Target (Join-Path $Folder 'First.wav') | Out-Null
+    $art=[Drawing.Bitmap]::new(90,90)
+    $graphics=[Drawing.Graphics]::FromImage($art)
+    try{
+        $graphics.Clear([Drawing.Color]::FromArgb(20+$i*2,($i*5)%256,($i*7)%256))
+        $art.Save((Join-Path $dir 'cover.png'),[Drawing.Imaging.ImageFormat]::Png)
+    }finally{$graphics.Dispose();$art.Dispose()}
+    $entries+=("stress/"+$id+"/Track-"+$id+".wav")
+}
+[IO.File]::WriteAllLines((Join-Path $Folder 'ArtStress.m3u8'),@('#EXTM3U')+@(0..980 | ForEach-Object {$entries[$_%$entries.Count]}),[Text.UTF8Encoding]::new($false))

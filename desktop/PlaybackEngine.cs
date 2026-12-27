@@ -36,6 +36,8 @@ internal sealed class PlaybackEngine : IDisposable
         player.MediaEnded += (_,_) => { if (ready) Ended?.Invoke(); };
         try
         {
+            // Isolated diagnostics must not register a competing global media session.
+            if(Environment.GetCommandLineArgs().Contains("--skip-smtc")){player.CommandManager.IsEnabled=false;player.SystemMediaTransportControls.IsEnabled=false;return;}
             // Route all system transport commands back through the shared policy controller.
             player.CommandManager.IsEnabled = false;
             smtc = player.SystemMediaTransportControls;
