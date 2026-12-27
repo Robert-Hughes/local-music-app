@@ -443,7 +443,7 @@ class MainActivity:Activity(){
         showLists();showTracks()
     }
 
-    /** Three independent, labelled, 48dp+ touch targets over the artwork. */
+    /** Two independent playback controls; tapping the card opens the collection. */
     private fun cardAction(title:String,res:Int,description:String,primary:Boolean=false,click:()->Unit)=vertical().apply{
         gravity=Gravity.CENTER;background=ripple(if(primary)blue else paper,10)
         val tone=if(primary)Color.WHITE else ink
@@ -492,8 +492,6 @@ class MainActivity:Activity(){
         actions.addView(cardAction("PLAY",R.drawable.ic_play,"Play all "+collection.title,true){playCollection(collection,false)},LinearLayout.LayoutParams(0,dp(56),1f))
         gap(actions,7)
         actions.addView(cardAction("SHUFFLE",R.drawable.ic_shuffle,"Shuffle all "+collection.title){playCollection(collection,true)},LinearLayout.LayoutParams(0,dp(56),1f))
-        gap(actions,7)
-        actions.addView(cardAction("VIEW",R.drawable.ic_chevron,"View "+collection.title){openDetail(collection)},LinearLayout.LayoutParams(0,dp(56),1f))
         bottom.addView(actions,LinearLayout.LayoutParams(-1,-2))
         tile.addView(bottom,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
         return tile
