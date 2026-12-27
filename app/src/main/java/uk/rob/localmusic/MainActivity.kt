@@ -498,8 +498,15 @@ class MainActivity:Activity(){
         heroTitle.text=currentList.uppercase()
         val total=visibleTracks.sumOf{it.durationMs.coerceAtLeast(0)}
         heroInfo.text="${visibleTracks.size} SONGS"+if(total>0)" · ${durationLong(total)}"else""
-        val first=visibleTracks.firstOrNull()?.uri
-        if(!libraryMode && first!=heroKey){heroKey=first;heroArt.setImageDrawable(null);if(first!=null)Artwork.load(this,first,720){bmp->if(heroKey==first&&!isDestroyed&&bmp!=null)heroArt.setImageBitmap(bmp)}}
+        val art=list?.artwork
+        val artKey=art?.cacheKey ?: "generic:$currentList"
+        if(!libraryMode && artKey!=heroKey) {
+            heroKey=artKey
+            heroArt.setImageResource(R.drawable.car_playlist)
+            if(art!=null)Artwork.loadPlaylist(this,art,720){bmp->
+                if(heroKey==artKey&&!isDestroyed&&bmp!=null)heroArt.setImageBitmap(bmp)
+            }
+        }
         val errors=list?.missing?.size?:0
         val filters=buildList<String>{if(ratingFilter)add("★ 3+");if(christmasFilter)add("Christmas only")}
         status.text="${visibleTracks.size} songs" +(if(errors>0)" · $errors unresolved"else"")+(if(snap.errors.isNotEmpty())" · ${snap.errors.size} tag errors"else"")+(if(filters.isNotEmpty())" · "+filters.joinToString(" · ")else"")

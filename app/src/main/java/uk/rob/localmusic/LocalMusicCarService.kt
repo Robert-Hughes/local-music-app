@@ -104,6 +104,7 @@ internal class LocalMusicCarSession : Session() {
             executor.execute {
                 snapshot = result.getOrNull()
                 if (snapshot == null) error = "Choose the Music folder on your phone"
+                else refreshLibrary()
                 refreshScreen()
             }
         }
@@ -136,6 +137,16 @@ internal class LocalMusicCarSession : Session() {
                 refreshScreen()
             }
         }, executor)
+    }
+
+    fun refreshLibrary() {
+        if(snapshot==null)return
+        MusicRepository.refresh(carContext) { result -> executor.execute {
+            if(lifecycle.currentState==Lifecycle.State.DESTROYED)return@execute
+            if((runCatching { screens.top }.getOrNull() as? MusicScreen)?.view!=MusicScreen.View.Home)return@execute
+            val fresh=result.getOrNull() ?: return@execute
+            if(fresh!=snapshot) { snapshot=fresh; refreshScreen() }
+        } }
     }
 
     fun showPlayback() {
@@ -194,6 +205,7 @@ internal class MusicScreen(private val model: LocalMusicCarSession, val view: Vi
     init {
         lifecycle.addObserver(LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START && view == View.Queue) refreshQueue()
+            if (event == Lifecycle.Event.ON_START && view == View.Home) model.refreshLibrary()
         })
     }
 
@@ -236,17 +248,13 @@ internal class MusicScreen(private val model: LocalMusicCarSession, val view: Vi
             if (click != null) setOnClickListener { click() }
         }.build()
 
-    private fun collectionArt(title: String) = icon(when(title.lowercase()) {
-        "main" -> R.drawable.car_main
-        "all" -> R.drawable.car_all
-        "christmas" -> R.drawable.car_christmas
-        "library" -> R.drawable.car_library
-        else -> R.drawable.car_all
-    })
+    private fun collectionArt(id: String, artwork: PlaylistArt?):CarIcon =
+        if(artwork!=null) CarIcon.Builder(IconCompat.createWithContentUri(Artwork.playlistUri(artwork))).build()
+        else icon(if(id=="tracks") R.drawable.car_library else R.drawable.car_playlist)
 
-    private fun collection(id: String, title: String, count: Int) = GridItem.Builder()
+    private fun collection(id: String, title: String, count: Int, artwork: PlaylistArt? = null) = GridItem.Builder()
         .setTitle(title).setText("$count songs")
-        .setImage(collectionArt(title), GridItem.IMAGE_TYPE_LARGE)
+        .setImage(collectionArt(id, artwork), GridItem.IMAGE_TYPE_LARGE)
         .setOnClickListener { go(View.Playlist(id, title)) }.build()
 
     private fun trackRow(track: Track, id: String, index: Int): Row =
@@ -264,7 +272,7 @@ internal class MusicScreen(private val model: LocalMusicCarSession, val view: Vi
                 if (carContext.carAppApiLevel >= 9)
                     setAlphabeticalIndexingStrategy(SectionedItemTemplate.ALPHABETICAL_INDEXING_DISABLED)
                 addSection(GridSection.Builder().setItemSize(GridSection.ITEM_SIZE_LARGE)
-                    .setItems(model.orderedLists().map { collection(model.listId(it), it.name, it.tracks.size) } +
+                    .setItems(model.orderedLists().map { collection(model.listId(it), it.name, it.tracks.size, it.artwork) } +
                         collection("tracks", "Library", snap.tracks.size)).build())
             }.build()
         }
@@ -314,7 +322,7 @@ internal class MusicScreen(private val model: LocalMusicCarSession, val view: Vi
                         val md = c.getMediaItemAt(index).mediaMetadata
                         val current = index == c.currentMediaItemIndex
                         rows += Row.Builder().setTitle(md.title?.toString().orEmpty())
-                            .apply { if(current) setEndImage(icon(R.drawable.ic_play), Row.IMAGE_TYPE_EXTRA_SMALL) }
+                            .apply { if(current) setEndImage(icon(R.drawable.car_queue_current), Row.IMAGE_TYPE_SMALL) }
                             .addText("${start + offset + 1} / ${queue.size} - " + md.artist?.toString().orEmpty())
                             .setImage(md.artworkUri?.let { CarIcon.Builder(IconCompat.createWithContentUri(it)).build() } ?: icon(R.drawable.ic_music), Row.IMAGE_TYPE_SMALL)
                             .setOnClickListener { c.seekToDefaultPosition(index); c.play(); model.showPlayback() }.build()

@@ -126,9 +126,9 @@ class PlaybackService : MediaLibraryService() {
         session?.let{it.player.release();it.release();session=null}
         super.onDestroy()
     }
-    private fun folder(id:String,name:String,subtitle:String="",type:Int=MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)=MediaItem.Builder().setMediaId(id).setMediaMetadata(
+    private fun folder(id:String,name:String,subtitle:String="",type:Int=MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS,artwork:PlaylistArt?=null)=MediaItem.Builder().setMediaId(id).setMediaMetadata(
         MediaMetadata.Builder().setTitle(name).setSubtitle(subtitle).setIsBrowsable(true).setIsPlayable(false)
-            .setMediaType(type).build()).build()
+            .setMediaType(type).apply { artwork?.let { setArtworkUri(Artwork.playlistUri(it)) } }.build()).build()
 
     private fun orderedLists(snap:Snapshot)=snap.lists.sortedWith(compareBy<MusicList>{
         when(it.name.lowercase()){ "main"->0;"all"->1;"christmas"->2;else->3 }
@@ -254,7 +254,7 @@ class PlaybackService : MediaLibraryService() {
                 val snap=result.getOrNull()
                 val children=when{
                     snap==null->emptyList()
-                    parentId=="root"->orderedLists(snap).map{l->folder("playlist/${playlistId(l)}",l.name,"${l.tracks.size} songs")}+
+                    parentId=="root"->orderedLists(snap).map{l->folder("playlist/${playlistId(l)}",l.name,"${l.tracks.size} songs",artwork=l.artwork)}+
                         folder("tracks","Library","${snap.tracks.size} songs",MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
                     parentId=="tracks"->browseList(snap,"tracks")
                     parentId.startsWith("playlist/")->browseList(snap,parentId.substringAfter('/'))

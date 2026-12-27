@@ -6,8 +6,8 @@ android {
   applicationId 'uk.rob.localmusic'
   minSdk 28
   targetSdk 35
-  versionCode 19
-  versionName '0.7.5'
+  versionCode 20
+  versionName '0.7.6'
   testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
  }
  // Optional external development key, never stored in this repository.

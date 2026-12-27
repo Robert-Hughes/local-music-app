@@ -125,6 +125,38 @@ object Artwork {
             .map{it.second}.also{folderFiles.put(k,it)}
     }
 
+    /** Playlist artwork is separate from track art, keyed by the indexed sidecar's revision. */
+    fun playlistUri(art:PlaylistArt):Uri =
+        Uri.parse("content://uk.rob.localmusic.artwork/playlist/v1/${id(art.cacheKey)}")
+
+    fun loadPlaylist(ctx:Context,art:PlaylistArt,pixels:Int,done:(Bitmap?)->Unit) {
+        val k=key("playlist:"+art.cacheKey,pixels)
+        cache.get(k)?.let{done(it);return}
+        if(missing.get(k)==true){done(null);return}
+        pool.execute {
+            val bitmap=readPlaylist(ctx.applicationContext,art,pixels)
+            main.post { done(bitmap) }
+        }
+    }
+
+    fun readPlaylist(ctx:Context,art:PlaylistArt,pixels:Int):Bitmap? {
+        val k=key("playlist:"+art.cacheKey,pixels)
+        cache.get(k)?.let{return it}
+        if(missing.get(k)==true)return null
+        val bitmap=runCatching {
+            val tree=MusicRepository.root(ctx) ?: return@runCatching null
+            val source=Uri.parse(art.uri)
+            if(source.authority!=tree.authority || DocumentsContract.getTreeDocumentId(source)!=DocumentsContract.getTreeDocumentId(tree))
+                return@runCatching null
+            if(!ctx.contentResolver.persistedUriPermissions.any { it.uri==tree && it.isReadPermission })return@runCatching null
+            decode(pixels) { options ->
+                ctx.contentResolver.openInputStream(source)?.use { BitmapFactory.decodeStream(it,null,options) }
+            }
+        }.getOrNull()
+        if(bitmap!=null)cache.put(k,bitmap) else missing.put(k,true)
+        return bitmap
+    }
+
     fun clear(){cache.evictAll();missing.evictAll();folderFiles.evictAll()}
 }
 
@@ -156,23 +188,27 @@ class ArtworkProvider : ContentProvider() {
         if(!MediaHostAccess.isKnownSystemHost(ctx,Binder.getCallingUid(),callingPackage))
             throw SecurityException("Only authorized media hosts can read artwork")
         val id=uri.lastPathSegment?.takeIf{it.matches(Regex("[0-9a-f]{64}"))}?:throw FileNotFoundException()
-        val track=MusicRepository.snapshot?.artworkIndex?.get(id)?:throw FileNotFoundException()
+        val snapshot=MusicRepository.snapshot?:throw FileNotFoundException()
+        val playlist=uri.pathSegments.firstOrNull()=="playlist"
+        val art=if(playlist) snapshot.playlistArtworkIndex[id] else null
+        val track=if(playlist) null else snapshot.artworkIndex[id]
+        if(art==null && track==null)throw FileNotFoundException()
         // Authorization is complete. Use the app's own persisted SAF grant when
         // retrieving the indexed track or its neighbouring cover from another provider.
         val identity=Binder.clearCallingIdentity()
         try {
-            val folder=File(ctx.cacheDir,"car-art-v2").apply{mkdirs()}
+            val folder=File(ctx.cacheDir,if(playlist) "car-playlist-art-v1" else "car-art-v2").apply{mkdirs()}
             var cached=File(folder,"$id.png")
             synchronized(this) {
                 if(!cached.exists()) {
-                    val bitmap=Artwork.read(ctx,track.uri,320)
+                    val bitmap=if(art!=null) Artwork.readPlaylist(ctx,art,512) else Artwork.read(ctx,track!!.uri,320)
                     if(bitmap!=null)cached.outputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)}
                     else {
                         // A common placeholder, not a permanently cached per-track miss.
                         cached=File(folder,"placeholder.png")
                         if(!cached.exists()) {
                             val placeholder=Bitmap.createBitmap(320,320,Bitmap.Config.ARGB_8888).also { b ->
-                                ctx.getDrawable(R.drawable.art_placeholder)?.let{d->d.setBounds(0,0,320,320);d.draw(Canvas(b))}
+                                ctx.getDrawable(if(playlist)R.drawable.car_playlist else R.drawable.art_placeholder)?.let{d->d.setBounds(0,0,320,320);d.draw(Canvas(b))}
                             }
                             cached.outputStream().use{placeholder.compress(Bitmap.CompressFormat.PNG,100,it)}
                         }

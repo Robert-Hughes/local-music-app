@@ -5,6 +5,7 @@ A local-first music player for Android. Kotlin, AndroidX Media3 and ExoPlayer. N
 ## Features
 
 - Browse local audio and M3U/M3U8 playlists, preserving file order.
+- Optional playlist artwork: put a PNG, JPG or JPEG beside the playlist with the same base filename (e.g. Mix.m3u and Mix.png). Matching is case-insensitive within the same directory, with PNG then JPG then JPEG preferred. The phone playlist banner and Android Auto use the same sidecar; a generic playlist image is shown when absent/unreadable. Library has its own default. Refresh library after changing images; a normal startup/reconnect also revalidates them. Images remain read-only and local.
 - Read FLAC Vorbis comments including repeated custom tags; distinguish missing ratings from zero.
 - Generate Main (rating >= 3, excluding seasonal-only), All (rating >= 3) and Christmas (rating >= 3 and Christmas season) when corresponding playlist files are absent. Generated lists sort newest ADDED first. The separate Library view includes all indexed music, including unrated and rating-0 songs.
 - Search titles, artists and tags; filter by rating or season without changing the selected list order.

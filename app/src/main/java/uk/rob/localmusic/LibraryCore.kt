@@ -18,7 +18,7 @@ data class Track(val path: String, val uri: String, val tags: Tags, val duration
     val christmas get() = tags["SEASON"].orEmpty().any { it.equals("Christmas", true) }
     val seasonalOnly get() = tags["SEASONAL_ONLY"].orEmpty().any { it.trim() == "1" }
 }
-data class MusicList(val name: String, val tracks: List<Track>, val missing: List<String> = emptyList())
+data class MusicList(val name: String, val tracks: List<Track>, val missing: List<String> = emptyList(), val artwork: PlaylistArt? = null)
 
 object LibraryCore {
     // FLAC metadata only; never decode or rewrite the audio stream.

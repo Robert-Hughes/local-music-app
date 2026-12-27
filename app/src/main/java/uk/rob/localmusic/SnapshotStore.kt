@@ -7,7 +7,7 @@ import java.io.OutputStream
 
 /** Versioned, root-scoped snapshot. Only metadata and ordered playlist references are stored. */
 object SnapshotStore {
-    private const val VERSION = 1
+    private const val VERSION = 2
     private const val MAX_ITEMS = 1_000_000
     private const val MAX_STRING = 16 * 1024 * 1024
 
@@ -33,6 +33,8 @@ object SnapshotStore {
             string(list.name); count(list.tracks.size)
             list.tracks.forEach { out.writeInt(indices.getValue(it.uri)) }
             strings(list.missing)
+            out.writeBoolean(list.artwork!=null)
+            list.artwork?.let { art -> string(art.path); string(art.uri); out.writeLong(art.modified); out.writeLong(art.size) }
         }
         strings(snapshot.errors)
         out.flush()
@@ -47,7 +49,8 @@ object SnapshotStore {
             return ByteArray(size).also(input::readFully).toString(Charsets.UTF_8)
         }
         fun strings(): List<String> = List(count()) { string() }
-        require(input.readInt() == VERSION)
+        val version=input.readInt()
+        require(version in 1..VERSION)
         require(string() == root) { "Different library root" }
         val tracks = List(count()) {
             val path = string(); val uri = string(); val duration = input.readLong()
@@ -59,7 +62,9 @@ object SnapshotStore {
         val lists = List(count()) {
             val name = string()
             val members = List(count()) { tracks[input.readInt()] }
-            MusicList(name, members, strings())
+            val missing=strings()
+            val art=if(version>=2 && input.readBoolean()) PlaylistArt(string(),string(),input.readLong(),input.readLong()) else null
+            MusicList(name, members, missing, art)
         }
         val snapshot = Snapshot(tracks, lists, strings())
         require(input.read() == -1) { "Unexpected snapshot data" }
