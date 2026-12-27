@@ -79,7 +79,7 @@ internal sealed partial class MainWindow
             {
                 tracks=fresh.Tracks.Length,lists=fresh.Lists.Select(l=>new{l.Name,count=l.Members.Length,missing=l.Missing.Length,art=l.Artwork is not null}),
                 errors=fresh.Errors.Length,controls=player.SystemControlsStatus,
-                restored=new{title=player.Title,index=player.Index,position=player.Position,paused=!player.IsPlaying,showPlay=playbackButton.Content is FontIcon icon&&icon.Glyph=="\uE768",shuffle=player.Shuffled,repeat=player.RepeatMode,order=player.Order,queueCount=player.Queue.Length}
+                restored=new{title=player.Title,index=player.Index,position=player.Position,paused=!player.IsPlaying,showPlay=playbackButton.Content is SharedControlIcon icon&&icon.IconName=="play",shuffle=player.Shuffled,repeat=player.RepeatMode,order=player.Order,queueCount=player.Queue.Length}
             });
             if(smokeLog is not null&&!smokeStarted){smokeStarted=true;await SmokeTest(smokeLog);}
         }
@@ -422,7 +422,7 @@ internal sealed partial class MainWindow
         var playing=player.WantsPlayback;
         if(lastPlaying==playing)return;
         lastPlaying=playing;
-        playbackButton.Content=new FontIcon{Glyph=playing?"\uE769":"\uE768",FontFamily=new FontFamily("Segoe Fluent Icons"),Foreground=White,FontSize=20};
+        playbackButton.Content=new SharedControlIcon(playing?"pause":"play",28,White);
         var label=playing?"Pause":"Play";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(playbackButton,label);
         ToolTipService.SetToolTip(playbackButton,label);

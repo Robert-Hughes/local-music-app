@@ -31,7 +31,7 @@ internal static class Theme
         if(glyph is not null)
         {
             var p=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8};
-            p.Children.Add(new FontIcon{Glyph=glyph,FontFamily=new FontFamily("Segoe Fluent Icons"),FontSize=15,Foreground=primary?White:Ink});
+            p.Children.Add(SharedControlIcon.IsShared(glyph)?new SharedControlIcon(glyph,24,primary?White:Ink):new FontIcon{Glyph=glyph,FontFamily=new FontFamily("Segoe Fluent Icons"),FontSize=15,Foreground=primary?White:Ink});
             if(label.Length>0)p.Children.Add(Text(label,14,primary?White:Ink,true));
             content=p;
         }

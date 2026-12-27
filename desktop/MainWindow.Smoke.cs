@@ -10,8 +10,9 @@ internal sealed partial class MainWindow
         void Check(string label,bool passed,object? detail=null)=>results.Add(new{label,passed,detail});
         try
         {
-            bool PauseIcon()=>playbackButton.Content is FontIcon icon&&icon.Glyph=="\uE769";
+            bool PauseIcon()=>playbackButton.Content is SharedControlIcon icon&&icon.IconName=="pause";
             Check("restored state initially shows Play",!PauseIcon()&&!player.IsPlaying);
+            Check("seven shared vector icons render",new[]{"play","pause","previous","next","shuffle","repeat","repeat_one"}.All(name=>new SharedControlIcon(name,24,Theme.Ink).IconName==name));
             var source=await Windows.Storage.StorageFile.GetFileFromPathAsync(Path.Combine(libraryRoot!,"cover.png"));
             foreach(var (size,radius) in new[]{(36,5),(44,6),(64,8)})
             {
@@ -174,11 +175,11 @@ internal sealed partial class MainWindow
             Check("shuffle unselected icon and natural order",shuffleButton.Mode==0&&ReferenceEquals(shuffleButton.Foreground,Theme.Ink)&&player.Order.SequenceEqual(new[]{0,1,2}));
             await player.ToggleShuffle();
             await player.ChangeRepeat();
-            Check("repeat one selected",player.RepeatMode==1&&repeatButton.Mode==1&&ReferenceEquals(repeatButton.Foreground,Theme.White));
+            Check("repeat one selected",player.RepeatMode==1&&repeatButton.Mode==1&&repeatButton.Content is SharedControlIcon one&&one.IconName=="repeat_one"&&ReferenceEquals(repeatButton.Foreground,Theme.White));
             await player.ChangeRepeat();
-            Check("repeat all selected",player.RepeatMode==2&&repeatButton.Mode==2&&ReferenceEquals(repeatButton.Foreground,Theme.White));
+            Check("repeat all selected",player.RepeatMode==2&&repeatButton.Mode==2&&repeatButton.Content is SharedControlIcon all&&all.IconName=="repeat"&&ReferenceEquals(repeatButton.Foreground,Theme.White));
             await player.ChangeRepeat();
-            Check("repeat off unselected",player.RepeatMode==0&&repeatButton.Mode==0&&ReferenceEquals(repeatButton.Foreground,Theme.Ink));
+            Check("repeat off unselected",player.RepeatMode==0&&repeatButton.Mode==0&&repeatButton.Content is SharedControlIcon off&&off.IconName=="repeat"&&ReferenceEquals(repeatButton.Foreground,Theme.Ink));
             await player.ChangeRepeat();
             // Leave the actual state on disk for a separate process to verify.
             await player.Seek(2350);

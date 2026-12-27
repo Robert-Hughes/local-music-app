@@ -18,6 +18,8 @@ Open Local Music, choose a local music folder and it will scan all supported aud
 
 Click a collection to view it, double-click a track or hit Enter to play, or use Play all / Shuffle. The queue lists actual playback order and scrolls to the current track. Standard Windows Media Player decoding (including FLAC, WAV, MP3 and AAC on supported Windows systems) is used. Native system media controls use the same controller as buttons and keyboard commands. Space toggles playback when focus isn't on an input/control. A cold restart restores the previous queue, track, playback position and modes paused, never automatically blasting audio.
 
+Transport controls read the same seven canonical monochrome vector resources as Android, via [shared/control-icons](../shared/control-icons/README.md). WinUI renders native geometry and uses its own input, focus and colour states.
+
 ## Tests
 
 After building, close other Local Music instances to keep the test's media session unambiguous, then run:

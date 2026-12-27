@@ -146,8 +146,8 @@ internal sealed partial class MainWindow : Window
         headerTitle=Text("Music library",27,Ink,true);headerDetail=Text("Choose a folder to begin",13,Muted);
         info.Children.Add(headerTitle);info.Children.Add(headerDetail);
         var actions=Horizontal(8);
-        playCollection=Button("Play all","\uE768",true);playCollection.Click+=async(_,_)=>{if(current is not null)await player.StartCollection(current,false,source:snapshot);};
-        shuffleCollection=Button("Shuffle","\uE8B1");shuffleCollection.Click+=async(_,_)=>{if(current is not null)await player.StartCollection(current,true,source:snapshot);};
+        playCollection=Button("Play all","play",true);playCollection.Click+=async(_,_)=>{if(current is not null)await player.StartCollection(current,false,source:snapshot);};
+        shuffleCollection=Button("Shuffle","shuffle");shuffleCollection.Click+=async(_,_)=>{if(current is not null)await player.StartCollection(current,true,source:snapshot);};
         actions.Children.Add(playCollection);actions.Children.Add(shuffleCollection);info.Children.Add(actions);
         Add(heroGrid,info,0,1);Add(grid,Card(heroGrid),1);
         var tracksTop=new Grid();tracksTop.ColumnDefinitions.Add(StarCol());tracksTop.ColumnDefinitions.Add(AutoCol());
@@ -196,9 +196,9 @@ internal sealed partial class MainWindow : Window
         var center=Vertical(4);center.HorizontalAlignment=HorizontalAlignment.Stretch;
         var controls=Horizontal(12);controls.HorizontalAlignment=HorizontalAlignment.Center;
         shuffleButton=new TransportToggle(false);shuffleButton.Click+=async(_,_)=>await player.ToggleShuffle();
-        var previous=Icon("\uE892","Previous track / rewind");previous.Click+=async(_,_)=>await player.Previous();
-        playbackButton=Icon("\uE768","Play or pause",true);playbackButton.Width=50;playbackButton.Click+=async(_,_)=>await player.Toggle();
-        var next=Icon("\uE893","Next track");next.Click+=async(_,_)=>await player.Next();
+        var previous=Icon("previous","Previous track / rewind");previous.Click+=async(_,_)=>await player.Previous();
+        playbackButton=Icon("play","Play or pause",true);playbackButton.Width=50;playbackButton.Click+=async(_,_)=>await player.Toggle();
+        var next=Icon("next","Next track");next.Click+=async(_,_)=>await player.Next();
         repeatButton=new TransportToggle(true);repeatButton.Click+=async(_,_)=>await player.ChangeRepeat();
         foreach(var b in new[]{shuffleButton,previous,playbackButton,next,repeatButton})controls.Children.Add(b);
         center.Children.Add(controls);
