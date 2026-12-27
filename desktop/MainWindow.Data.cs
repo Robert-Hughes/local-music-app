@@ -77,7 +77,7 @@ internal sealed partial class MainWindow
             {
                 tracks=fresh.Tracks.Length,lists=fresh.Lists.Select(l=>new{l.Name,count=l.Members.Length,missing=l.Missing.Length,art=l.Artwork is not null}),
                 errors=fresh.Errors.Length,controls=player.SystemControlsStatus,
-                restored=new{title=player.Title,index=player.Index,position=player.Position,paused=!player.IsPlaying,shuffle=player.Shuffled,repeat=player.RepeatMode,order=player.Order,queueCount=player.Queue.Length}
+                restored=new{title=player.Title,index=player.Index,position=player.Position,paused=!player.IsPlaying,showPlay=playbackButton.Content is FontIcon icon&&icon.Glyph=="\uE768",shuffle=player.Shuffled,repeat=player.RepeatMode,order=player.Order,queueCount=player.Queue.Length}
             });
             if(smokeLog is not null&&!smokeStarted){smokeStarted=true;await SmokeTest(smokeLog);}
         }
@@ -274,7 +274,7 @@ internal sealed partial class MainWindow
             if(!args.InRecycleQueue&&args.Phase==0&&args.Item is TrackRow row&&!row.ArtRequested)
             {
                 row.ArtRequested=true;
-                dispatch.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,async()=>{if(closed)return;try{var art=await artCache.TrackArt(row.Track);if(!closed)row.Art=art;}catch{}});
+                dispatch.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,async()=>{if(closed)return;try{var art=await artCache.TrackArt(row.Track,AssetPixels(queue?36:44),AssetPixels(queue?5:6));if(!closed)row.Art=art;}catch{}});
             }
         };
         return list;
@@ -286,7 +286,7 @@ internal sealed partial class MainWindow
         var track=player.Current;
         nowTitle.Text=track?.Title??"Nothing playing";
         nowArtist.Text=track is null?"Select a track":$"{track.Artist} · {player.Title}";
-        playbackButton.Content=new FontIcon{Glyph=player.IsPlaying?"\uE769":"\uE768",FontFamily=new FontFamily("Segoe Fluent Icons"),Foreground=White,FontSize=20};
+        UpdateTransport();
         shuffleButton.Background=player.Shuffled?Blue:Surface;
         StyleButton(shuffleButton,player.Shuffled);
         shuffleButton.Content=new FontIcon{Glyph="\uE8B1",FontFamily=new FontFamily("Segoe Fluent Icons"),Foreground=player.Shuffled?White:Ink};
@@ -300,7 +300,7 @@ internal sealed partial class MainWindow
             lastTrackUri=track?.Uri;playingArt.Source=Asset("Playlist",64).Source;
             if(track is not null)
             {
-                var art=await artCache.TrackArt(track);
+                var art=await artCache.TrackArt(track,AssetPixels(64),AssetPixels(8));
                 if(!closed&&lastTrackUri==track.Uri&&art is not null)playingArt.Source=art;
             }
         }
@@ -345,14 +345,23 @@ internal sealed partial class MainWindow
             });
     }
 
-    private bool lastPlaying;
+    private bool? lastPlaying;
+    private void UpdateTransport()
+    {
+        // Read the serialized intent once. MediaPlayer reports Opening/Buffering/
+        // Paused briefly during Next/Previous even when playback is requested.
+        // Both timer and controller events use this one path.
+        var playing=player.WantsPlayback;
+        if(lastPlaying==playing)return;
+        lastPlaying=playing;
+        playbackButton.Content=new FontIcon{Glyph=playing?"\uE769":"\uE768",FontFamily=new FontFamily("Segoe Fluent Icons"),Foreground=White,FontSize=20};
+        var label=playing?"Pause":"Play";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(playbackButton,label);
+        ToolTipService.SetToolTip(playbackButton,label);
+    }
     private void UpdateTime()
     {
-        if(lastPlaying!=player.IsPlaying)
-        {
-            lastPlaying=player.IsPlaying;
-            playbackButton.Content=new FontIcon{Glyph=lastPlaying?"\uE769":"\uE768",FontFamily=new FontFamily("Segoe Fluent Icons"),Foreground=White,FontSize=20};
-        }
+        UpdateTransport();
         var position=pendingSeek??player.Position;
         var total=player.Duration;
         elapsed.Text=TimeSpan.FromMilliseconds(Math.Max(0,position)).ToString(@"m\:ss");

@@ -30,3 +30,13 @@ try {
     $g.FillEllipse([Drawing.Brushes]::RoyalBlue,67,67,46,46)
     $bm.Save((Join-Path $Folder 'Fixture.png'),[Drawing.Imaging.ImageFormat]::Png)
 } finally { $g.Dispose();$bm.Dispose() }
+# High-frequency original synthetic image stresses downsampling and corner AA.
+$checker=[Drawing.Bitmap]::new(192,192)
+try {
+    for($y=0;$y -lt 192;$y++){
+        for($x=0;$x -lt 192;$x++){
+            $checker.SetPixel($x,$y,$(if(($x+$y)%2){[Drawing.Color]::White}else{[Drawing.Color]::Black}))
+        }
+    }
+    $checker.Save((Join-Path $Folder 'cover.png'),[Drawing.Imaging.ImageFormat]::Png)
+}finally{$checker.Dispose()}

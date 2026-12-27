@@ -35,6 +35,8 @@ internal sealed class PlaybackController : IDisposable
     public int Index=>index;
     public Track? Current=>index>=0&&index<queue.Length?queue[index]:null;
     public bool IsPlaying=>engine.Playing;
+    // Display the action the user can take, not the decoder's transient state during a track change.
+    public bool WantsPlayback=>index>=0&&desiredPlay;
     public long Position=>opening?restoredPosition:engine.Position;
     public long Duration=>opening?Current?.DurationMs??0:engine.Duration>0?engine.Duration:Current?.DurationMs??0;
     public bool Shuffled=>shuffled;
@@ -47,7 +49,7 @@ internal sealed class PlaybackController : IDisposable
     {
         this.state=state;this.dispatcher=dispatcher;engine=new();
         engine.Ended+=()=>dispatcher.TryEnqueue(async()=>await Next(false));
-        engine.Failed+=message=>dispatcher.TryEnqueue(()=>Error?.Invoke(message));
+        engine.Failed+=message=>dispatcher.TryEnqueue(()=>{if(disposed)return;desiredPlay=false;Error?.Invoke(message);Changed?.Invoke();});
         engine.SystemCommand+=button=>dispatcher.TryEnqueue(async()=>await HandleSystem(button));
     }
 

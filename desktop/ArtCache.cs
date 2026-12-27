@@ -6,6 +6,8 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Storage;
 using Windows.Storage.FileProperties;
 using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
+using System.Runtime.InteropServices.WindowsRuntime;
 
 namespace LocalMusic.Desktop;
 
@@ -29,11 +31,11 @@ public sealed class TrackRow : INotifyPropertyChanged
 
 internal sealed class ArtCache
 {
-    private readonly Dictionary<string,ImageSource?> cache=new(StringComparer.OrdinalIgnoreCase);
-    private readonly Queue<string> lru=new();
+    private readonly Dictionary<(string,int,int),ImageSource?> cache=new();
+    private readonly Queue<(string,int,int)> lru=new();
     private readonly Dictionary<string,string[]> coverNames=new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim throttle=new(4,4);
-    private readonly Dictionary<string,Task<ImageSource?>> inFlight=new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(string,int,int),Task<ImageSource?>> inFlight=new();
     private string? root;
     private readonly Dictionary<(string,long,long,int),ImageSource?> coverCache=new();
     private readonly Dictionary<(string,long,long,int),Task<ImageSource?>> coverPending=new();
@@ -43,12 +45,12 @@ internal sealed class ArtCache
         root=value;cache.Clear();lru.Clear();coverNames.Clear();coverCache.Clear();
     }
 
-    public async Task<ImageSource?> TrackArt(Track track)
+    public async Task<ImageSource?> TrackArt(Track track,int size,int radius)
     {
-        var key=track.Uri;
+        var key=(track.Uri,size,radius);
         if(cache.TryGetValue(key,out var result))return result;
         if(inFlight.TryGetValue(key,out var pending))return await pending;
-        pending=ReadArt(track,root);
+        pending=ReadArt(track,root,size,radius);
         inFlight[key]=pending;
         try
         {
@@ -63,7 +65,7 @@ internal sealed class ArtCache
         finally{inFlight.Remove(key);}
     }
 
-    private async Task<ImageSource?> ReadArt(Track track,string? expectedRoot)
+    private async Task<ImageSource?> ReadArt(Track track,string? expectedRoot,int size,int radius)
     {
         await throttle.WaitAsync();
         try
@@ -74,12 +76,10 @@ internal sealed class ArtCache
             try
             {
                 var file=await StorageFile.GetFileFromPathAsync(track.Uri);
-                using var thumb=await file.GetThumbnailAsync(ThumbnailMode.MusicView,192,ThumbnailOptions.UseCurrentScale);
+                using var thumb=await file.GetThumbnailAsync(ThumbnailMode.MusicView,(uint)Math.Max(192,size*3),ThumbnailOptions.None);
                 if(thumb is not null&&thumb.Type==ThumbnailType.Image)
                 {
-                    var bmp=new BitmapImage{DecodePixelWidth=160};
-                    await bmp.SetSourceAsync(thumb);
-                    return bmp;
+                    return await ReadRounded(thumb,size,radius);
                 }
             }
             catch{}
@@ -106,7 +106,7 @@ internal sealed class ArtCache
                     try
                     {
                         if(!LibraryStore.IsUnderRoot(expectedRoot,cover)||new FileInfo(cover).LinkTarget is not null)continue;
-                        var bitmap=await ReadFile(cover,160);if(bitmap is not null)return bitmap;
+                        var bitmap=await ReadFile(cover,size,radius);if(bitmap is not null)return bitmap;
                     }catch{}
                 }
             }
@@ -136,33 +136,64 @@ internal sealed class ArtCache
         }
         finally{coverPending.Remove(key);}
     }
-    private static async Task<ImageSource?> ReadCover(string path,int size)
+    private static Task<ImageSource?> ReadCover(string path,int size)=>
+        ReadFile(path,size,(int)Math.Round(size*(size<=48?6d/35:12d/102)));
+
+    private static async Task<ImageSource?> ReadFile(string path,int size,int radius)
     {
         try
         {
             var f=await StorageFile.GetFileFromPathAsync(path);
             using var stream=await f.OpenReadAsync();
-            var decoder=await BitmapDecoder.CreateAsync(stream);
-            var scale=(double)size/Math.Max(decoder.PixelWidth,decoder.PixelHeight);
-            uint w=(uint)Math.Max(1,Math.Round(decoder.PixelWidth*scale));
-            uint h=(uint)Math.Max(1,Math.Round(decoder.PixelHeight*scale));
-            // Downsample the original art to the requested physical pixels in high
-            // quality before compositing, avoiding thumbnail aliasing.
-            using var bitmap=await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8,BitmapAlphaMode.Premultiplied,
-                new BitmapTransform{ScaledWidth=w,ScaledHeight=h,InterpolationMode=BitmapInterpolationMode.Fant},
-                ExifOrientationMode.RespectExifOrientation,ColorManagementMode.ColorManageToSRgb);
-            var result=new WriteableBitmap(bitmap.PixelWidth,bitmap.PixelHeight);
-            bitmap.CopyToBuffer(result.PixelBuffer);result.Invalidate();return result;
+            return await ReadRounded(stream,size,radius);
         }
         catch{return null;}
     }
 
-    private static async Task<BitmapImage?> ReadFile(string path,int pixels)
+    // Both embedded/sidecar album art and playlist art take this route: decode
+    // once at actual target pixels with Fant filtering then antialias a rounded
+    // alpha mask explicitly. This avoids another compositor downscale or hard
+    // aliased clipping against a native Border.
+    internal static async Task<WriteableBitmap> ReadRounded(IRandomAccessStream stream,int size,int radius)
     {
-        var f=await StorageFile.GetFileFromPathAsync(path);
-        using var s=await f.OpenReadAsync();
-        var bmp=new BitmapImage{DecodePixelWidth=pixels};
-        await bmp.SetSourceAsync(s);
-        return bmp;
+        stream.Seek(0);
+        var decoder=await BitmapDecoder.CreateAsync(stream);
+        var scale=(double)size/Math.Min(decoder.PixelWidth,decoder.PixelHeight);
+        uint w=(uint)Math.Clamp(Math.Round(decoder.PixelWidth*scale),size,size*16);
+        uint h=(uint)Math.Clamp(Math.Round(decoder.PixelHeight*scale),size,size*16);
+        var transform=new BitmapTransform {ScaledWidth=w,ScaledHeight=h,InterpolationMode=BitmapInterpolationMode.Fant};
+        using var bitmap=await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8,BitmapAlphaMode.Premultiplied,
+            transform,ExifOrientationMode.RespectExifOrientation,ColorManagementMode.ColorManageToSRgb);
+        // EXIF rotation may swap the dimensions. Crop from the decoded center.
+        w=(uint)bitmap.PixelWidth;h=(uint)bitmap.PixelHeight;
+        var native=new WriteableBitmap((int)w,(int)h);
+        bitmap.CopyToBuffer(native.PixelBuffer);
+        byte[] src=new byte[w*h*4];
+        using(var input=native.PixelBuffer.AsStream())input.ReadExactly(src);
+        byte[] pixels=new byte[size*size*4];
+        var dx=((int)w-size)/2;var dy=((int)h-size)/2;
+        radius=Math.Clamp(radius,0,size/2);
+        const int samples=8;const int total=samples*samples;
+        for(var y=0;y<size;y++)for(var x=0;x<size;x++)
+        {
+            var i=(y*size+x)*4;
+            var j=((y+dy)*(int)w+x+dx)*4;
+            int covered=total;
+            if(radius>0&&(x<radius||x>=size-radius)&&(y<radius||y>=size-radius))
+            {
+                covered=0;
+                for(var v=0;v<samples;v++)for(var u=0;u<samples;u++)
+                {
+                    var sx=x+(u+.5)/samples;var sy=y+(v+.5)/samples;
+                    double cx=sx-Math.Clamp(sx,radius,size-radius),cy=sy-Math.Clamp(sy,radius,size-radius);
+                    if(cx*cx+cy*cy<=radius*radius)covered++;
+                }
+            }
+            for(var channel=0;channel<4;channel++)
+                pixels[i+channel]=(byte)((src[j+channel]*covered+total/2)/total);
+        }
+        var result=new WriteableBitmap(size,size);
+        using(var output=result.PixelBuffer.AsStream())output.Write(pixels);
+        result.Invalidate();return result;
     }
 }

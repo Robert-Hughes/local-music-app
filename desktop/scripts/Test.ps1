@@ -31,7 +31,7 @@ try{
     $s | ConvertTo-Json -Depth 5
     if(!$s.restored){throw 'Playback report missing'}
     $b=$s.restored
-    if(!$b.paused -or !$b.shuffle -or $b.repeat -ne 1 -or $b.queueCount -ne 3 -or $b.index -ne 0 -or [math]::Abs($b.position-2350) -gt 500){throw 'Paused restoration mismatch'}
+    if(!$b.showPlay -or !$b.paused -or !$b.shuffle -or $b.repeat -ne 1 -or $b.queueCount -ne 3 -or $b.index -ne 0 -or [math]::Abs($b.position-2350) -gt 500){throw 'Paused restoration mismatch'}
     if(@($b.order | Sort-Object -Unique).Count -ne 3){throw 'Restored order not a permutation'}
 } finally {if(!$p.HasExited){$null=$p.CloseMainWindow();$null=$p.WaitForExit(10000)}}
 Write-Host "Desktop smoke and separate-process restore passed: $test"

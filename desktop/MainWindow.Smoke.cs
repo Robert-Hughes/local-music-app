@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices.WindowsRuntime;
+using Microsoft.UI.Xaml.Controls;
 namespace LocalMusic.Desktop;
 
 internal sealed partial class MainWindow
@@ -8,6 +10,18 @@ internal sealed partial class MainWindow
         void Check(string label,bool passed,object? detail=null)=>results.Add(new{label,passed,detail});
         try
         {
+            bool PauseIcon()=>playbackButton.Content is FontIcon icon&&icon.Glyph=="\uE769";
+            Check("restored state initially shows Play",!PauseIcon()&&!player.IsPlaying);
+            var source=await Windows.Storage.StorageFile.GetFileFromPathAsync(Path.Combine(libraryRoot!,"cover.png"));
+            foreach(var (size,radius) in new[]{(36,5),(44,6),(64,8)})
+            {
+                using var stream=await source.OpenReadAsync();
+                var art=await ArtCache.ReadRounded(stream,size,radius);
+                byte[] pixels=new byte[size*size*4];
+                using(var buffer=art.PixelBuffer.AsStream())buffer.ReadExactly(pixels);
+                var center=((size/2)*size+size/2)*4;
+                Check($"art {size}px high-quality filter and rounded alpha",art.PixelWidth==size&&art.PixelHeight==size&&pixels[3]==0&&pixels[center+3]==255&&pixels[center]>=95&&pixels[center]<=160&&Enumerable.Range(0,size*size).Any(i=>pixels[i*4+3]>0&&pixels[i*4+3]<255),new{size,center=pixels[center],corner=pixels[3]});
+            }
             var main=collections.First(c=>c.Title=="Fixture");
             var longList=collections.First(c=>c.Title=="LongList");
             SelectCollection(longList);
@@ -20,6 +34,17 @@ internal sealed partial class MainWindow
                 await Task.Delay(40);
             }
             Check("rapid playlist switches while playing",player.Index==803&&player.IsPlaying&&ReferenceEquals(nav,navButtons[longList])&&ReferenceEquals(queueSource,queueList.ItemsSource));
+            var transportOk=PauseIcon();
+            for(int i=0;i<4;i++)
+            {
+                var next=player.Next();transportOk&=PauseIcon();
+                while(!next.IsCompleted){await Task.Delay(10);transportOk&=PauseIcon();}
+                await next;transportOk&=PauseIcon();
+                var previous=player.Previous(true);transportOk&=PauseIcon();
+                while(!previous.IsCompleted){await Task.Delay(10);transportOk&=PauseIcon();}
+                await previous;transportOk&=PauseIcon();
+            }
+            Check("rapid playing skip and previous keep Pause icon",transportOk&&player.WantsPlayback&&player.IsPlaying);
             await player.Next();
             Check("large queue next keeps native list source",player.Index==804&&ReferenceEquals(queueSource,queueList.ItemsSource));
             await player.SetPlaying(false);
@@ -33,7 +58,7 @@ internal sealed partial class MainWindow
             await Task.Delay(450);
             Check("decoder playback started",player.IsPlaying&&player.Duration>0,new{player.Position,player.Duration});
             await player.SetPlaying(false);
-            Check("pause",!player.IsPlaying);
+            Check("pause",!player.IsPlaying&&!PauseIcon());
             await player.Seek(1700);
             await Task.Delay(350);
             var departure=player.Position;
@@ -53,14 +78,18 @@ internal sealed partial class MainWindow
                 else
                 {
                     var sent=await session.TryPlayAsync();await Task.Delay(350);
-                    Check("Windows SMTC play",sent&&player.IsPlaying);
+                    Check("Windows SMTC play",sent&&player.IsPlaying&&PauseIcon());
+                    sent=await session.TrySkipNextAsync();await Task.Delay(600);
+                    Check("Windows SMTC next while playing preserves Pause",sent&&player.Index==1&&player.WantsPlayback&&PauseIcon());
+                    sent=await session.TrySkipPreviousAsync();await Task.Delay(550);
+                    Check("Windows SMTC previous while playing preserves Pause",sent&&player.Index==0&&player.WantsPlayback&&PauseIcon());
                     sent=await session.TryPauseAsync();await Task.Delay(200);
-                    Check("Windows SMTC pause",sent&&!player.IsPlaying);
+                    Check("Windows SMTC pause",sent&&!player.IsPlaying&&!PauseIcon());
                     var before=player.Position;
                     sent=await session.TrySkipNextAsync();await Task.Delay(600);
-                    Check("Windows SMTC next",sent&&player.Index==1);
+                    Check("Windows SMTC next",sent&&player.Index==1&&!PauseIcon());
                     sent=await session.TrySkipPreviousAsync();await Task.Delay(550);
-                    Check("Windows SMTC prev restores skip",sent&&player.Index==0&&Math.Abs(player.Position-before)<500,new{before,player.Position});
+                    Check("Windows SMTC prev restores skip",sent&&player.Index==0&&!PauseIcon()&&Math.Abs(player.Position-before)<500,new{before,player.Position});
                 }
             }
             catch(Exception e){Check("Windows SMTC integration",false,e.Message);}
