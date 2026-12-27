@@ -547,7 +547,15 @@ class MainActivity:Activity(){
     }
     private fun startTrack(position:Int){
         val c=controller?:return;if(visibleTracks.isEmpty())return
-        c.setMediaItems(visibleTracks.map(MusicRepository::item),position,0L);c.prepare();c.play()
+        val source=(if(libraryMode)"Library" else currentList) +
+            if(query.isNotBlank()||ratingFilter||christmasFilter)" (filtered)" else ""
+        val items=visibleTracks.mapIndexed { i,track ->
+            val item=MusicRepository.item(track)
+            if(i==0)item.buildUpon().setRequestMetadata(item.requestMetadata.buildUpon()
+                .setExtras(Bundle().apply{putString(CarBrowse.QUEUE_SOURCE_KEY,source)}).build()).build()
+            else item
+        }
+        c.setMediaItems(items,position,0L);c.prepare();c.play()
     }
     private fun startList(shuffled:Boolean){
         val c=controller?:return;if(visibleTracks.isEmpty())return

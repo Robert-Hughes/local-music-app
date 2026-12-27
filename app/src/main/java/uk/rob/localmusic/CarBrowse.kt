@@ -7,6 +7,15 @@ import java.util.Locale
 object CarBrowse {
     const val SECTION_SIZE = 100
     const val DIRECT_PREFIX = 20
+    const val QUEUE_SOURCE_KEY = "uk.rob.localmusic.QUEUE_SOURCE"
+
+    /** Only infer a source for an exact, unambiguous ordered queue from older checkpoints. */
+    fun inferQueueTitle(library:List<Track>,lists:List<MusicList>,ids:List<String>):String? {
+        if(ids.isEmpty())return null
+        val names=lists.filter{it.tracks.map(Track::uri)==ids}.map{it.name} +
+            if(library.map(Track::uri)==ids)listOf("Library") else emptyList()
+        return names.singleOrNull()
+    }
 
     fun directCount(size: Int): Int =
         if (size <= SECTION_SIZE) size.coerceAtLeast(0) else DIRECT_PREFIX

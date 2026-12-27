@@ -27,6 +27,16 @@ class CarBrowseTest {
             assertEquals((0 until size).toList(),(0 until CarBrowse.directCount(size)).toList()+CarBrowse.sections(size).flatMap{it.toList()})
         }
     }
+    @Test fun inferQueueTitleOnlyForExactUnambiguousMatches() {
+        val a=track("A","Artist");val b=track("B","Artist")
+        val library=listOf(a,b)
+        val main=MusicList("Main",listOf(b,a))
+        assertEquals("Main",CarBrowse.inferQueueTitle(library,listOf(main),listOf(b.uri,a.uri)))
+        assertEquals("Library",CarBrowse.inferQueueTitle(library,listOf(main),listOf(a.uri,b.uri)))
+        assertNull(CarBrowse.inferQueueTitle(library,listOf(main),listOf(a.uri)))
+        assertNull(CarBrowse.inferQueueTitle(library,listOf(main,MusicList("Other",listOf(b,a))),listOf(b.uri,a.uri)))
+        assertNull(CarBrowse.inferQueueTitle(library,listOf(main),emptyList()))
+    }
     @Test fun searchKeepsOriginalOrderAndDuplicates() {
         val a=track("Zebra","Alice");val b=track("Apple","Alice")
         val found=CarBrowse.search(listOf(a,track("Banana","Bob"),b,a),"alice")

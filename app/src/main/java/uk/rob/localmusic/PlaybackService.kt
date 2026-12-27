@@ -45,7 +45,8 @@ class PlaybackService : MediaLibraryService() {
         edit.putInt("index",player.currentMediaItemIndex)
             .putLong("position",player.currentPosition.coerceAtLeast(0))
             .putBoolean("shuffle",player.shuffleModeEnabled)
-            .putInt("repeat",player.repeatMode).apply()
+            .putInt("repeat",player.repeatMode)
+            .putString("queue_title",player.playlistMetadata.title?.toString()).apply()
     }
     // Standard Media3 commands, with icons representing the current playback modes.
     // Android Auto chooses placement (transport row or overflow) for these preferences.
@@ -106,7 +107,7 @@ class PlaybackService : MediaLibraryService() {
                     session?.setMediaButtonPreferences(modeButtons(player))
                 if(events.containsAny(Player.EVENT_TIMELINE_CHANGED,Player.EVENT_MEDIA_ITEM_TRANSITION,
                         Player.EVENT_POSITION_DISCONTINUITY,Player.EVENT_PLAY_WHEN_READY_CHANGED,
-                        Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,Player.EVENT_REPEAT_MODE_CHANGED))savePlayback()
+                        Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,Player.EVENT_REPEAT_MODE_CHANGED,Player.EVENT_PLAYLIST_METADATA_CHANGED))savePlayback()
             }
         })
         handler.postDelayed(checkpoint,10000)
@@ -132,6 +133,11 @@ class PlaybackService : MediaLibraryService() {
     }.thenBy{it.name.lowercase()})
     private fun scopedItem(track:Track,listId:String,index:Int)=MusicRepository.item(track).buildUpon().setMediaId("browse/$listId/$index/${Artwork.id(track.uri)}").build()
     private fun playlistId(list:MusicList)=Artwork.id("playlist:"+list.name)
+    private fun queueMetadata(title:String?):MediaMetadata =
+        if(title.isNullOrBlank())MediaMetadata.EMPTY else MediaMetadata.Builder().setTitle(title)
+            .setMediaType(MediaMetadata.MEDIA_TYPE_PLAYLIST).build()
+    private fun listTitle(snap:Snapshot,id:String):String? =
+        if(id=="tracks")"Library" else snap.lists.firstOrNull{playlistId(it)==id}?.name
     private fun listFor(snap:Snapshot,listId:String)=if(listId=="tracks")snap.tracks else
         orderedLists(snap).firstOrNull{playlistId(it)==listId}?.tracks.orEmpty()
     private fun action(listId:String,name:String,shuffle:Boolean)=MediaItem.Builder()
@@ -153,11 +159,15 @@ class PlaybackService : MediaLibraryService() {
         CarBrowse.matchingLists(orderedLists(snap),query).filter{it.tracks.isNotEmpty()}.map{
             action(playlistId(it),"Play ${it.name}",false)
         } + CarBrowse.search(snap.tracks,query).map{scopedItem(it.value,"tracks",it.index)}
-    private fun voiceTracks(snap:Snapshot,query:String):List<Track> {
-        if(query.isBlank())return orderedLists(snap).firstOrNull{it.name.equals("Main",true)}?.tracks ?: snap.tracks
+    private fun voiceSelection(snap:Snapshot,query:String):Pair<List<Track>,String> {
+        if(query.isBlank())return orderedLists(snap).firstOrNull{it.name.equals("Main",true)}
+            ?.let{it.tracks to it.name} ?: (snap.tracks to "Library")
         val lists=CarBrowse.matchingLists(orderedLists(snap),query)
         val exact=lists.firstOrNull{it.name.equals(query.trim(),true)}
-        return exact?.tracks ?: CarBrowse.search(snap.tracks,query).map{it.value}.ifEmpty{lists.firstOrNull()?.tracks.orEmpty()}
+        if(exact!=null)return exact.tracks to exact.name
+        val matches=CarBrowse.search(snap.tracks,query).map{it.value}
+        if(matches.isNotEmpty())return matches to "Search results"
+        return lists.firstOrNull()?.let{it.tracks to it.name} ?: (emptyList<Track>() to "Search results")
     }
     private fun resolve(snap:Snapshot,item:MediaItem):Track? {
         val parts=item.mediaId.split("/")
@@ -178,6 +188,7 @@ class PlaybackService : MediaLibraryService() {
             if(previous.isEmpty())return Futures.immediateFailedFuture(IllegalStateException("No previous playback"))
             val index=resumePrefs.getInt("index",0)
             val position=resumePrefs.getLong("position",0)
+            val savedTitle=resumePrefs.getString("queue_title",null)
             mediaSession.player.shuffleModeEnabled=resumePrefs.getBoolean("shuffle",false)
             mediaSession.player.repeatMode=resumePrefs.getInt("repeat",Player.REPEAT_MODE_OFF).coerceIn(0,2)
             MusicRepository.scan(this@PlaybackService){result->
@@ -187,7 +198,13 @@ class PlaybackService : MediaLibraryService() {
                 else {
                     val restoredIndex=available.indexOfFirst{it.first>=index}.let{if(it<0)available.lastIndex else it}
                     val restoredPosition=if(available[restoredIndex].first==index)position else 0L
-                    future.set(MediaSession.MediaItemsWithStartPosition(available.map{MusicRepository.item(it.second)},restoredIndex,restoredPosition))
+                    val title=savedTitle ?: result.getOrNull()?.let{
+                        CarBrowse.inferQueueTitle(it.tracks,it.lists,previous)
+                    }
+                    handler.post {
+                        mediaSession.player.playlistMetadata=queueMetadata(title)
+                        future.set(MediaSession.MediaItemsWithStartPosition(available.map{MusicRepository.item(it.second)},restoredIndex,restoredPosition))
+                    }
                 }
             }
             return future
@@ -260,7 +277,7 @@ class PlaybackService : MediaLibraryService() {
                 val snap=result.getOrNull()
                 val items=if(snap==null)emptyList() else mediaItems.flatMap{item->
                     val query=item.requestMetadata.searchQuery
-                    if(query!=null)voiceTracks(snap,query).map(MusicRepository::item)
+                    if(query!=null)voiceSelection(snap,query).first.map(MusicRepository::item)
                     else listOfNotNull(resolve(snap,item)?.let(MusicRepository::item))
                 }
                 future.set(items)
@@ -275,11 +292,12 @@ class PlaybackService : MediaLibraryService() {
                 val scoped=parts?.size==4 && parts[0]=="browse"
                 val action=parts?.size==3 && parts[0]=="action" && parts[2] in listOf("play","shuffle")
                 val query=mediaItems.singleOrNull()?.requestMetadata?.searchQuery
+                val voice=if(snap!=null && query!=null)voiceSelection(snap,query) else null
                 val tracks=when {
                     snap==null->emptyList()
                     action->listFor(snap,parts!![1])
                     scoped && resolve(snap,mediaItems[0])!=null->listFor(snap,parts!![1])
-                    query!=null->voiceTracks(snap,query)
+                    voice!=null->voice.first
                     else->mediaItems.mapNotNull{resolve(snap,it)}
                 }
                 val index=when {
@@ -292,9 +310,19 @@ class PlaybackService : MediaLibraryService() {
                     else->startIndex
                 }
                 val items=tracks.map(MusicRepository::item)
+                val title=when {
+                    snap==null->null
+                    action||scoped->listTitle(snap,parts!![1])
+                    voice!=null->voice.second
+                    controller.uid==Process.myUid()->mediaItems.firstOrNull()?.requestMetadata?.extras
+                        ?.getString(CarBrowse.QUEUE_SOURCE_KEY)
+                        ?: CarBrowse.inferQueueTitle(snap.tracks,snap.lists,tracks.map(Track::uri))
+                    else->CarBrowse.inferQueueTitle(snap.tracks,snap.lists,tracks.map(Track::uri))
+                }
                 handler.post {
                     if(items.isEmpty())future.setException(IllegalArgumentException("No matching playable items"))
                     else {
+                        mediaSession.player.playlistMetadata=queueMetadata(title)
                         if(action)mediaSession.player.shuffleModeEnabled=parts!![2]=="shuffle"
                         future.set(MediaSession.MediaItemsWithStartPosition(items,index.coerceIn(0,items.lastIndex),startPositionMs))
                     }
