@@ -13,6 +13,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
 import org.json.JSONArray
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.LibraryResult
@@ -48,7 +49,8 @@ class PlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         val player=ExoPlayer.Builder(this).build().apply {
-            setAudioAttributes(AudioAttributes.DEFAULT,true)
+            setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),true)
             setHandleAudioBecomingNoisy(true)
             setWakeMode(C.WAKE_MODE_LOCAL)
         }
@@ -56,6 +58,21 @@ class PlaybackService : MediaLibraryService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         session=MediaLibrarySession.Builder(this,player,Callback()).setSessionActivity(launch).build()
         player.addListener(object:Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int) {
+                Log.i("LocalMusicAuto","PlayWhenReady=$playWhenReady reason=$reason")
+            }
+            override fun onPlaybackStateChanged(playbackState:Int) {
+                Log.i("LocalMusicAuto","Playback state=$playbackState")
+            }
+            override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason:Int) {
+                Log.i("LocalMusicAuto","Suppression reason=$playbackSuppressionReason")
+            }
+            override fun onIsPlayingChanged(isPlaying:Boolean) {
+                Log.i("LocalMusicAuto","Is playing=$isPlaying")
+            }
+            override fun onPlayerError(error:PlaybackException) {
+                Log.w("LocalMusicAuto","Playback error code="+error.errorCodeName)
+            }
             override fun onEvents(player:Player,events:Player.Events) {
                 if(events.containsAny(Player.EVENT_TIMELINE_CHANGED,Player.EVENT_MEDIA_ITEM_TRANSITION,
                         Player.EVENT_POSITION_DISCONTINUITY,Player.EVENT_PLAY_WHEN_READY_CHANGED,
@@ -84,8 +101,35 @@ class PlaybackService : MediaLibraryService() {
         when(it.name.lowercase()){ "main"->0;"all"->1;"christmas"->2;else->3 }
     }.thenBy{it.name.lowercase()})
     private fun scopedItem(track:Track,listId:String,index:Int)=MusicRepository.item(track).buildUpon().setMediaId("browse/$listId/$index/${Artwork.id(track.uri)}").build()
+    private fun playlistId(list:MusicList)=Artwork.id("playlist:"+list.name)
     private fun listFor(snap:Snapshot,listId:String)=if(listId=="tracks")snap.tracks else
-        orderedLists(snap).getOrNull(listId.toIntOrNull()?:-1)?.tracks.orEmpty()
+        orderedLists(snap).firstOrNull{playlistId(it)==listId}?.tracks.orEmpty()
+    private fun action(listId:String,name:String,shuffle:Boolean)=MediaItem.Builder()
+        .setMediaId("action/$listId/"+if(shuffle)"shuffle" else "play")
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(name).setIsPlayable(true)
+            .setIsBrowsable(false).setMediaType(MediaMetadata.MEDIA_TYPE_PLAYLIST).build()).build()
+    private fun browseList(snap:Snapshot,id:String):List<MediaItem> {
+        val tracks=listFor(snap,id)
+        if(tracks.isEmpty())return emptyList()
+        val actions=listOf(action(id,"Play all",false),action(id,"Shuffle all",true))
+        val entries=if(tracks.size<=CarBrowse.SECTION_SIZE)
+            tracks.mapIndexed{i,t->scopedItem(t,id,i)}
+        else CarBrowse.sections(tracks.size).map{range->
+            folder("range/$id/${range.first}", "Songs ${range.first+1}–${range.last+1}",
+                "${range.count()} songs",MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
+        }
+        return actions+entries
+    }
+    private fun searchItems(snap:Snapshot,query:String):List<MediaItem> =
+        CarBrowse.matchingLists(orderedLists(snap),query).filter{it.tracks.isNotEmpty()}.map{
+            action(playlistId(it),"Play ${it.name}",false)
+        } + CarBrowse.search(snap.tracks,query).map{scopedItem(it.value,"tracks",it.index)}
+    private fun voiceTracks(snap:Snapshot,query:String):List<Track> {
+        if(query.isBlank())return orderedLists(snap).firstOrNull{it.name.equals("Main",true)}?.tracks ?: snap.tracks
+        val lists=CarBrowse.matchingLists(orderedLists(snap),query)
+        val exact=lists.firstOrNull{it.name.equals(query.trim(),true)}
+        return exact?.tracks ?: CarBrowse.search(snap.tracks,query).map{it.value}.ifEmpty{lists.firstOrNull()?.tracks.orEmpty()}
+    }
     private fun resolve(snap:Snapshot,item:MediaItem):Track? {
         val parts=item.mediaId.split("/")
         if(parts.size==4 && parts[0]=="browse")return listFor(snap,parts[1]).getOrNull(parts[2].toIntOrNull()?:-1)?.takeIf{Artwork.id(it.uri)==parts[3]}
@@ -123,6 +167,7 @@ class PlaybackService : MediaLibraryService() {
             Log.d("LocalMusicAuto","Library root requested")
             val rootParams=LibraryParams.Builder().setExtras(Bundle().apply{
                 putBoolean("android.media.browse.CONTENT_STYLE_SUPPORTED",true)
+                putBoolean("android.media.browse.SEARCH_SUPPORTED",true)
                 putInt("android.media.browse.CONTENT_STYLE_BROWSABLE_HINT",1)
                 putInt("android.media.browse.CONTENT_STYLE_PLAYABLE_HINT",1)
             }).build()
@@ -134,10 +179,18 @@ class PlaybackService : MediaLibraryService() {
                 val snap=result.getOrNull()
                 val children=when{
                     snap==null->emptyList()
-                    parentId=="root"->orderedLists(snap).mapIndexed{i,l->folder("playlist/$i",l.name,"${l.tracks.size} songs")}+
+                    parentId=="root"->orderedLists(snap).map{l->folder("playlist/${playlistId(l)}",l.name,"${l.tracks.size} songs")}+
                         folder("tracks","Library","${snap.tracks.size} songs",MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
-                    parentId=="tracks"->snap.tracks.mapIndexed{i,t->scopedItem(t,"tracks",i)}
-                    parentId.startsWith("playlist/")->listFor(snap,parentId.substringAfter('/')).mapIndexed{i,t->scopedItem(t,parentId.substringAfter('/'),i)}
+                    parentId=="tracks"->browseList(snap,"tracks")
+                    parentId.startsWith("playlist/")->browseList(snap,parentId.substringAfter('/'))
+                    parentId.startsWith("range/")->{
+                        val parts=parentId.split("/")
+                        val id=parts.getOrNull(1).orEmpty()
+                        val start=parts.getOrNull(2)?.toIntOrNull()?:-1
+                        val tracks=listFor(snap,id)
+                        if(start !in tracks.indices || start%CarBrowse.SECTION_SIZE!=0)emptyList()
+                        else (start until minOf(start+CarBrowse.SECTION_SIZE,tracks.size)).map{i->scopedItem(tracks[i],id,i)}
+                    }
                     else->emptyList()
                 }
                 val start=(page.toLong()*pageSize).coerceIn(0,children.size.toLong()).toInt()
@@ -148,11 +201,40 @@ class PlaybackService : MediaLibraryService() {
             }
             return future
         }
+        override fun onSearch(session:MediaLibrarySession,browser:MediaSession.ControllerInfo,query:String,params:LibraryParams?):ListenableFuture<LibraryResult<Void>> {
+            val future=SettableFuture.create<LibraryResult<Void>>()
+            MusicRepository.scan(this@PlaybackService){result->
+                val count=result.getOrNull()?.let{searchItems(it,query).size}?:0
+                handler.post {
+                    future.set(LibraryResult.ofVoid(params))
+                    session.notifySearchResultChanged(browser,query,count,params)
+                }
+            }
+            return future
+        }
+        override fun onGetSearchResult(session:MediaLibrarySession,browser:MediaSession.ControllerInfo,query:String,page:Int,pageSize:Int,params:LibraryParams?):ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            val future=SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
+            MusicRepository.scan(this@PlaybackService){result->
+                val items=result.getOrNull()?.let{searchItems(it,query)}.orEmpty()
+                val start=(page.toLong()*pageSize).coerceIn(0,items.size.toLong()).toInt()
+                val end=(start.toLong()+pageSize.coerceAtLeast(0)).coerceAtMost(items.size.toLong()).toInt()
+                future.set(LibraryResult.ofItemList(items.subList(start,end),params))
+            }
+            return future
+        }
+        override fun onPlayerCommandRequest(session:MediaSession,controller:MediaSession.ControllerInfo,playerCommand:Int):Int {
+            if(playerCommand==Player.COMMAND_PLAY_PAUSE)Log.i("LocalMusicAuto","Play/pause command from "+controller.packageName)
+            return super.onPlayerCommandRequest(session,controller,playerCommand)
+        }
         override fun onAddMediaItems(mediaSession:MediaSession,controller:MediaSession.ControllerInfo,mediaItems:List<MediaItem>):ListenableFuture<List<MediaItem>> {
             val future=SettableFuture.create<List<MediaItem>>()
             MusicRepository.scan(this@PlaybackService){result->
                 val snap=result.getOrNull()
-                val items=if(snap==null)emptyList() else mediaItems.mapNotNull{item->resolve(snap,item)?.let(MusicRepository::item)}
+                val items=if(snap==null)emptyList() else mediaItems.flatMap{item->
+                    val query=item.requestMetadata.searchQuery
+                    if(query!=null)voiceTracks(snap,query).map(MusicRepository::item)
+                    else listOfNotNull(resolve(snap,item)?.let(MusicRepository::item))
+                }
                 future.set(items)
             }
             return future
@@ -163,10 +245,32 @@ class PlaybackService : MediaLibraryService() {
                 val snap=result.getOrNull()
                 val parts=mediaItems.singleOrNull()?.mediaId?.split("/")
                 val scoped=parts?.size==4 && parts[0]=="browse"
-                val tracks=if(snap==null)emptyList() else if(scoped && resolve(snap,mediaItems[0])!=null)listFor(snap,parts!![1]) else mediaItems.mapNotNull{resolve(snap,it)}
-                val index=if(scoped)parts!![2].toIntOrNull()?:0 else startIndex
+                val action=parts?.size==3 && parts[0]=="action" && parts[2] in listOf("play","shuffle")
+                val query=mediaItems.singleOrNull()?.requestMetadata?.searchQuery
+                val tracks=when {
+                    snap==null->emptyList()
+                    action->listFor(snap,parts!![1])
+                    scoped && resolve(snap,mediaItems[0])!=null->listFor(snap,parts!![1])
+                    query!=null->voiceTracks(snap,query)
+                    else->mediaItems.mapNotNull{resolve(snap,it)}
+                }
+                val index=when {
+                    action && tracks.isNotEmpty()->{
+                        val shuffled=parts!![2]=="shuffle"
+                        if(shuffled)tracks.indices.random() else 0
+                    }
+                    scoped->parts!![2].toIntOrNull()?:0
+                    query!=null->0
+                    else->startIndex
+                }
                 val items=tracks.map(MusicRepository::item)
-                future.set(MediaSession.MediaItemsWithStartPosition(items,if(items.isEmpty())0 else index.coerceIn(0,items.lastIndex),startPositionMs))
+                handler.post {
+                    if(items.isEmpty())future.setException(IllegalArgumentException("No matching playable items"))
+                    else {
+                        if(action)mediaSession.player.shuffleModeEnabled=parts!![2]=="shuffle"
+                        future.set(MediaSession.MediaItemsWithStartPosition(items,index.coerceIn(0,items.lastIndex),startPositionMs))
+                    }
+                }
             }
             return future
         }
