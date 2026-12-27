@@ -1,6 +1,12 @@
 # Local Music App
 
-A local-first music player for Android. Kotlin, AndroidX Media3 and ExoPlayer. No streaming account, advertising, network permission or write access to the selected music library.
+A local-first music player with a shared Rust core and native platform frontends. Android uses Kotlin, AndroidX Media3 and ExoPlayer. No streaming account, advertising, network permission or write access to the selected music library.
+
+## Shared architecture (0.8)
+
+The [Rust core](core/README.md) implements FLAC metadata parsing, portable root-relative track identities, M3U resolution, generated playlists, sidecar/folder-art selection, search indexes, snapshot compatibility, playback checkpoint resolution and race arbitration, shuffle/navigation, and skip-undo rules. It does not perform filesystem discovery, permissions, audio decoding/playback or UI work. Android keeps SAF, non-FLAC platform metadata, ExoPlayer, MediaSession and Android Auto as adapters. The same core is available through an in-process, versioned C ABI for native desktop frontends. JNI is a thin adapter, not a service or network RPC. The Android caches and prior playback preference keys remain compatible with 0.7.9.
+
+Large collection search uses a bounded native index created once per immutable track sequence; subsequent keystrokes send only query/filter parameters. Periodic checkpoints reuse the current Media3 timeline's queue and permutation rather than serializing the library on every tick. Shuffle all uses a shared seeded permutation and starts at its first track; the Android engine traverses the exact supplied ordering.
 
 ## Features
 
@@ -16,13 +22,13 @@ A local-first music player for Android. Kotlin, AndroidX Media3 and ExoPlayer. N
 
 ## Build and run
 
-Requires JDK 17+, Android SDK platform 36 and Build Tools 35.0.0. Open in Android Studio, or from a terminal with ANDROID_HOME configured:
+Requires JDK 17+, Android SDK platform 36, Build Tools 35.0.0, Android NDK r30 (30.0.16248370), Rust/Cargo 1.98 and the Rust aarch64-linux-android and x86_64-linux-android standard-library targets. Open in Android Studio, or from a terminal with ANDROID_HOME configured:
 
 ```
 ./gradlew :app:assembleDebug :app:testDebugUnitTest
 ```
 
-On Windows use gradlew.bat. The debug APK is in app/build/outputs/apk/debug/. Select the directory containing your local music and playlists in the app's folder chooser. It will not change those files.
+On Windows use gradlew.bat. Gradle builds both native Android ABIs and a host JNI library for JVM tests, with project-local Cargo output under core/build/cargo/ and generated APK libraries under app/build/. The native dependency versions are locked; builds use Cargo offline by default. On a new machine, populate the Rust dependency cache explicitly before building, or opt in to dependency downloads with -PrustAllowDownload=true. No global Cargo settings are changed. The debug APK is in app/build/outputs/apk/debug/. Select the directory containing your local music and playlists in the app's folder chooser. It will not change those files.
 
 A normal debug build uses the Android SDK's local debug key. To update an existing installation signed with a separate development key, set LOCALMUSIC_KEYSTORE to its local path before building. Keys should never be committed. A differently signed APK cannot update an installed app of the same application ID.
 
@@ -38,7 +44,7 @@ The host, not this app, owns final layouts and transport-control placement. CAL 
 
 ## Tests
 
-Unit tests cover FLAC custom tags, generated list rules, playlist order, UTF-8 BOM, Windows-style paths, rejecting ambiguous matches, stable navigation, and versioned snapshot round-tripping, root mismatch and corruption handling, plus ordered car browse sections and case/accent-insensitive search. Test phone and car behaviour while parked, including background controls and playback resumption. v0.3.1 was tested with the official Android Auto Desktop Head Unit: all four tabs, album artwork, track selection, playlist queue and automatic playback after reconnecting. v0.6.1 car testing verified Play all, Shuffle all, selecting a song in a later numbered section without truncating the queue, and native search. v0.6.2 updates Media3 to 1.9.2 after reproducing a valid FLAC file stalling at the same timestamp with rapid READY/BUFFERING transitions in 1.6.1. Upstream [FLAC header-detection fix](https://github.com/androidx/media/issues/558) shipped in 1.9.0; replay passed the former stall point and resumed after simulator disconnect/reconnect. Other head units and cold-start resumption still need further testing.
+Run the shared Rust tests independently using cargo test --manifest-path core/Cargo.toml --locked --offline (optionally with a project-local --target-dir). The Android JVM tests load the real host JNI library rather than replacing native policies with Kotlin mocks. They cover FLAC custom tags, generated list rules, playlist order, UTF-8 BOM, Windows-style paths, rejecting ambiguous matches, stable navigation, versioned snapshot compatibility/root mismatch/corruption handling, ordered car browse and search, exact shuffle permutation, portable checkpoints, restore races, skip undo and a synthetic large-library benchmark. Test phone and car behaviour while parked, including background controls and playback resumption. v0.3.1 was tested with the official Android Auto Desktop Head Unit: all four tabs, album artwork, track selection, playlist queue and automatic playback after reconnecting. v0.6.1 car testing verified Play all, Shuffle all, selecting a song in a later numbered section without truncating the queue, and native search. v0.6.2 updates Media3 to 1.9.2 after reproducing a valid FLAC file stalling at the same timestamp with rapid READY/BUFFERING transitions in 1.6.1. Upstream [FLAC header-detection fix](https://github.com/androidx/media/issues/558) shipped in 1.9.0; replay passed the former stall point and resumed after simulator disconnect/reconnect. Other head units and cold-start resumption still need further testing.
 
 ## Roadmap
 

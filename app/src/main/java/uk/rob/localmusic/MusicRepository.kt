@@ -32,6 +32,7 @@ object MusicRepository {
     fun setRoot(ctx: Context, uri: Uri) = synchronized(stateLock) {
         ctx.getSharedPreferences("library",0).edit().putString("root",uri.toString()).apply()
         snapshot = null; snapshotRoot = null; lastFreshRoot = null
+        NativeCore.clearSearchIndexes()
     }
     private fun current(tree: Uri): Snapshot? = synchronized(stateLock) {
         snapshot.takeIf { snapshotRoot == tree.toString() }
@@ -136,7 +137,7 @@ object MusicRepository {
         val old = runCatching { JSONObject(cacheFile.readText()) }.getOrDefault(JSONObject())
         val fresh = JSONObject()
         val music = files.filter { it.path.substringAfterLast('.').lowercase() in setOf("flac","mp3","m4a","aac","wav","ogg","opus","alac") }
-        val tracks = music.map { file ->
+        val unsorted = music.map { file ->
             val key = file.uri.toString()
             val stamp = "${file.size}:${file.modified}"
             var track: Track? = null
@@ -175,10 +176,11 @@ object MusicRepository {
             result.tags.forEach { (k,v) -> jsonTags.put(k, JSONArray(v)) }
             if(metadataRead) fresh.put(key,JSONObject().put("stamp",stamp).put("tags",jsonTags).put("duration",result.durationMs))
             result
-        }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER){it.title})
+        }
+        val tracks=LibraryCore.orderedTracks(unsorted)
         runCatching { cacheFile.writeText(fresh.toString()) }
-        val images=files.filter { PlaylistArtworkMatcher.isImage(it.path) }
-            .map { PlaylistArt(it.path,it.uri.toString(),it.modified,it.size) }
+        val images=NativeCore.call<List<Int>>("image_indices","paths" to files.map(FileEntry::path))
+            .map(files::get).map { PlaylistArt(it.path,it.uri.toString(),it.modified,it.size) }
         val filePlaylists = files.filter { it.path.endsWith(".m3u",true)||it.path.endsWith(".m3u8",true) }.mapNotNull { f ->
             try {
                 val content=resolver.openInputStream(f.uri)!!.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -186,7 +188,7 @@ object MusicRepository {
                     .copy(artwork=PlaylistArtworkMatcher.find(f.path,images))
             } catch(e:Exception) { errors.add("${f.path}: unreadable playlist"); null }
         }.sortedBy { it.name.lowercase() }
-        val generated = LibraryCore.generated(tracks).filter { g -> filePlaylists.none { it.name.equals(g.name,true) } }
+        val generated = LibraryCore.generated(tracks,filePlaylists.map(MusicList::name))
         return Snapshot(tracks,filePlaylists+generated,errors)
     }
 

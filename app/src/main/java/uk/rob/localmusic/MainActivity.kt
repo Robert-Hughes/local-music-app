@@ -531,9 +531,8 @@ class MainActivity:Activity(){
         val priorTop=trackList.getChildAt(0)?.top?:0
         val list=if(libraryMode)null else snap.lists.firstOrNull{it.name==currentList}
         val base=if(libraryMode)snap.tracks else list?.tracks.orEmpty()
-        val filtered=base.filter{t->
-            (!ratingFilter||(t.rating?:0)>=3)&&(!christmasFilter||t.christmas)&&(query.isBlank()||listOf(t.title,t.artist,t.album,t.path).plus(t.tags.values.flatten()).any{it.contains(query,true)})
-        }
+        val filtered=if(!ratingFilter&&!christmasFilter&&query.isBlank())base
+            else NativeCore.phoneFilter(base,query,ratingFilter,christmasFilter)
         visibleTracks=filtered
         librarySummary.text="${snap.tracks.size} indexed tracks · Includes unrated and rating 0"
         heroTitle.text=currentList.uppercase()
@@ -596,8 +595,8 @@ class MainActivity:Activity(){
             // A very early press during cold restore must resume the saved queue,
             // not replace it with the first song of the currently browsed collection.
             else if(it.mediaItemCount>0 || PlaybackResumeStore.read(this)?.let { saved ->
-                val indexed=snapshot?.tracks?.mapTo(hashSetOf(),Track::uri)
-                indexed==null || saved.queue.any { id -> id in indexed }
+                val indexed=snapshot?.tracks
+                indexed==null || PlaybackRestoration.resolve(saved,indexed,MusicRepository.root(this)?.toString())!=null
             }==true)it.play()
             else if(homeMode) {
                 snapshot?.let{snap ->
@@ -615,16 +614,19 @@ class MainActivity:Activity(){
             currentList=collection.title
             getPreferences(0).edit().putString("list",currentList).apply()
         }
-        playTracks(collection.tracks,collection.title,if(shuffled)collection.tracks.indices.random()else 0,shuffled)
+        playTracks(collection.tracks,collection.title,0,shuffled)
     }
 
     private fun playTracks(tracks:List<Track>,source:String,position:Int,shuffled:Boolean?=null){
         val c=controller?:return;if(tracks.isEmpty()||position !in tracks.indices)return
-        if(shuffled!=null)c.shuffleModeEnabled=shuffled
+        // Source and requested shuffle are applied atomically to the newly resolved queue.
         val items=tracks.mapIndexed { i,track ->
             val item=MusicRepository.item(track)
             if(i==0)item.buildUpon().setRequestMetadata(item.requestMetadata.buildUpon()
-                .setExtras(Bundle().apply{putString(CarBrowse.QUEUE_SOURCE_KEY,source)}).build()).build()
+                .setExtras(Bundle().apply{
+                    putString(CarBrowse.QUEUE_SOURCE_KEY,source)
+                    if(shuffled!=null)putBoolean(CarBrowse.QUEUE_SHUFFLE_KEY,shuffled)
+                }).build()).build()
             else item
         }
         c.setMediaItems(items,position,0L);c.prepare();c.play()
@@ -636,7 +638,7 @@ class MainActivity:Activity(){
     private fun startTrack(position:Int)=playTracks(visibleTracks,detailSource(),position)
     private fun startList(shuffled:Boolean){
         if(visibleTracks.isEmpty())return
-        playTracks(visibleTracks,detailSource(),if(shuffled)visibleTracks.indices.random()else 0,shuffled)
+        playTracks(visibleTracks,detailSource(),0,shuffled)
     }
 
     private fun showQueue(){

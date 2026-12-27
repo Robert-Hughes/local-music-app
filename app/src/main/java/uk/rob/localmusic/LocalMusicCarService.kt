@@ -33,12 +33,10 @@ internal const val SHOW_PLAYBACK = "androidx.car.app.media.action.SHOW_MEDIA_PLA
 
 /** Pure queue pagination: display the current song immediately, then a bounded page. */
 internal object QueueWindow {
-    fun initial(order: List<Int>, current: Int, size: Int): Int {
-        val position = order.indexOf(current).coerceAtLeast(0)
-        return (position - minOf(1, size / 4)).coerceIn(0, (order.size - 1).coerceAtLeast(0))
-    }
-    fun page(order: List<Int>, start: Int, size: Int) =
-        order.drop(start.coerceIn(0, order.size)).take(size.coerceAtLeast(1))
+    fun initial(order:List<Int>,current:Int,size:Int):Int=
+        NativeCore.call("queue_initial","order" to order,"current" to current,"size" to size)
+    fun page(order:List<Int>,start:Int,size:Int):List<Int> =
+        NativeCore.call("queue_page","order" to order,"start" to start,"size" to size)
 }
 
 @UnstableApi
@@ -165,14 +163,14 @@ internal class LocalMusicCarSession : Session() {
         showPlayback()
     }
 
-    fun orderedLists(): List<MusicList> = snapshot?.lists.orEmpty()
-        .sortedWith(compareBy<MusicList> { when(it.name.lowercase()) { "main" -> 0; "all" -> 1; "christmas" -> 2; else -> 3 } }.thenBy { it.name.lowercase() })
+    fun orderedLists():List<MusicList> = CarBrowse.orderedLists(snapshot?.lists.orEmpty())
     fun queueOrder(callback: (List<Int>, Boolean) -> Unit) {
         val c = controller ?: return callback(emptyList(), false)
         val f = c.sendCustomCommand(SessionCommand(CAR_QUEUE_COMMAND, Bundle.EMPTY), Bundle.EMPTY)
         f.addListener({
             val actual = runCatching { f.get().extras.getIntArray("order")?.toList() }.getOrNull()
-            val valid = actual?.takeIf { it.size == c.mediaItemCount && it.toSet().size == c.mediaItemCount && it.all { index -> index in 0 until c.mediaItemCount } }; callback(valid ?: (0 until c.mediaItemCount).toList(), valid != null)
+            val valid=PlaybackRestoration.validOrder(actual,c.mediaItemCount)
+            callback(valid ?: (0 until c.mediaItemCount).toList(),valid!=null)
         }, executor)
     }
     fun tracks(id: String) = if (id == "tracks") snapshot?.tracks.orEmpty()
@@ -286,9 +284,9 @@ internal class MusicScreen(private val model: LocalMusicCarSession, val view: Vi
                     .setOnClickListener { model.play("action/${current.id}/play") }.build()
                 rows += Row.Builder().setTitle("Shuffle all").setImage(icon(R.drawable.ic_shuffle), Row.IMAGE_TYPE_ICON)
                     .setOnClickListener { model.play("action/${current.id}/shuffle") }.build()
-                val direct = if(tracks.size <= CarBrowse.SECTION_SIZE && tracks.size + 2 <= limit) tracks.size else minOf(CarBrowse.DIRECT_PREFIX, (limit - 5).coerceAtLeast(0))
-                (0 until direct).forEach { rows += trackRow(tracks[it], current.id, it) }
-                val groups = (direct until tracks.size step pageSize).map { it until minOf(it + pageSize, tracks.size) }
+                val browse=CarBrowse.calBrowse(tracks.size,limit,pageSize)
+                (0 until browse.direct).forEach { rows += trackRow(tracks[it], current.id, it) }
+                val groups=browse.groups.map{it[0]..it[1]}
                 val remaining = (limit - rows.size).coerceAtLeast(1)
                 val firstGroup = (pageStart ?: 0).coerceIn(0, (groups.size - 1).coerceAtLeast(0))
                 val slots = (remaining - 2).coerceAtLeast(1)

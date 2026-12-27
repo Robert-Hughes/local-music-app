@@ -1,23 +1,18 @@
 package uk.rob.localmusic
 
-/** One-step undo for an explicit skip; indexes distinguish duplicate tracks. */
+import com.google.gson.JsonElement
+
+/** Adapter for the pure, one-step skip-undo policy in the Rust core. */
 internal class SkipUndo {
-    private data class Skipped(val from: Int, val to: Int, val positionMs: Long)
-    private var skipped: Skipped? = null
-
-    fun didSkipNext(from: Int, to: Int, positionMs: Long) {
-        if (from >= 0 && to >= 0 && from != to) skipped = Skipped(from,to,positionMs.coerceAtLeast(0))
+    private var state:JsonElement?=null
+    private fun action(name:String,vararg fields:Pair<String,Any?>):CoreSkipResult {
+        val result=NativeCore.call<CoreSkipResult>("skip_undo","state" to state,
+            "event" to (mapOf("action" to name)+fields))
+        state=result.state
+        return result
     }
-
-    /** A rewind stays on the current item and deliberately retains the pending undo.
-     * Any actual previous navigation consumes it, whether or not the target matches.
-     */
-    fun previousPosition(current: Int, previous: Int, navigates: Boolean): Long? {
-        if (!navigates || current == previous) return null
-        val undo = skipped
-        skipped = null
-        return undo?.takeIf { it.from == previous && it.to == current }?.positionMs
-    }
-
-    fun invalidate() { skipped = null }
+    fun didSkipNext(from:Int,to:Int,positionMs:Long){action("next","from" to from,"to" to to,"positionMs" to positionMs)}
+    fun previousPosition(current:Int,previous:Int,navigates:Boolean):Long? =
+        action("previous","current" to current,"previous" to previous,"navigates" to navigates).positionMs
+    fun invalidate(){action("invalidate")}
 }

@@ -1,15 +1,34 @@
 plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
+
+def rustCore = rootProject.file('core')
+def rustTargetDir = new File(rustCore, 'build/cargo')
+def rustJniDir = layout.buildDirectory.dir('generated/rustJniLibs')
+def rustAbis = ['arm64-v8a':'aarch64-linux-android','x86_64':'x86_64-linux-android']
+def rustNdkVersion = '30.0.16248370'
+def windows = System.getProperty('os.name').toLowerCase().contains('win')
+def mac = System.getProperty('os.name').toLowerCase().contains('mac')
+def ndkHost = windows ? 'windows-x86_64' : mac ? 'darwin-x86_64' : 'linux-x86_64'
+def cargoArgs = { List extra ->
+ ['build','--manifest-path',new File(rustCore,'Cargo.toml').absolutePath,
+  '--locked','--target-dir',rustTargetDir.absolutePath,'--release'] +
+  (project.hasProperty('rustAllowDownload') ? [] : ['--offline']) + extra
+}
+def rustInputs = fileTree(rustCore) { exclude 'build/**' }
+
 android {
  namespace 'uk.rob.localmusic'
  compileSdk 36
+ ndkVersion rustNdkVersion
  defaultConfig {
   applicationId 'uk.rob.localmusic'
   minSdk 28
   targetSdk 35
-  versionCode 23
-  versionName '0.7.9'
+  versionCode 24
+  versionName '0.8.0'
   testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+  ndk { abiFilters 'arm64-v8a','x86_64' }
  }
+ sourceSets { main { jniLibs.srcDir(rustJniDir) } }
  // Optional external development key, never stored in this repository.
  signingConfigs {
   debug {
@@ -20,10 +39,56 @@ android {
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget = '17' }
 }
+
+tasks.register('buildRustAndroid') {
+ inputs.files(rustInputs)
+ outputs.dir(rustJniDir)
+ doLast {
+  def sdk = android.sdkDirectory
+  def ndk = new File(sdk, 'ndk/' + rustNdkVersion)
+  def bin = new File(ndk, 'toolchains/llvm/prebuilt/' + ndkHost + '/bin')
+  if (!bin.isDirectory()) throw new GradleException('Install the documented Android NDK ' + rustNdkVersion + ' before building')
+  def env = ['CARGO_BUILD_BUILD_DIR':rustTargetDir.absolutePath]
+  def args = []
+  rustAbis.each { abi, target ->
+   def linker = new File(bin, target + '28-clang' + (windows ? '.cmd' : ''))
+   if (!linker.isFile()) throw new GradleException('Missing NDK linker: ' + linker.name)
+   env['CARGO_TARGET_' + target.toUpperCase(java.util.Locale.ROOT).replace('-','_') + '_LINKER'] = linker.absolutePath
+   args += ['--target',target]
+  }
+  exec { workingDir rustCore; environment env; commandLine(['cargo']+cargoArgs(args)) }
+  rustAbis.each { abi, target ->
+   copy {
+    from new File(rustTargetDir,target+'/release/liblocal_music_core.so')
+    into new File(rustJniDir.get().asFile,abi)
+   }
+  }
+ }
+}
+
+def rustHostLibrary = new File(rustTargetDir,'release/' + (windows ? 'local_music_core.dll' : mac ? 'liblocal_music_core.dylib' : 'liblocal_music_core.so'))
+tasks.register('buildRustHost') {
+ inputs.files(rustInputs)
+ outputs.file(rustHostLibrary)
+ doLast {
+  exec {
+   workingDir rustCore
+   environment 'CARGO_BUILD_BUILD_DIR',rustTargetDir.absolutePath
+   commandLine(['cargo']+cargoArgs([]))
+  }
+ }
+}
+tasks.named('preBuild').configure { dependsOn 'buildRustAndroid' }
+tasks.withType(Test).configureEach {
+ dependsOn 'buildRustHost'
+ systemProperty 'java.library.path',rustHostLibrary.parentFile.absolutePath
+}
+
 dependencies {
  implementation 'androidx.car.app:app:1.9.0-alpha04'
  implementation 'androidx.media:media:1.7.1'
  implementation 'androidx.media3:media3-exoplayer:1.9.2'
  implementation 'androidx.media3:media3-session:1.9.2'
+ implementation 'com.google.code.gson:gson:2.11.0'
  testImplementation 'junit:junit:4.13.2'
 }

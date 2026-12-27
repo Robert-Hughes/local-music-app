@@ -10,7 +10,8 @@ import androidx.media3.common.Timeline
  * Natural progression is never recorded as a skip. The underlying player still owns
  * traversal (including shuffle/repeat), and ordinary Previous still rewinds first.
  */
-internal class SkipUndoPlayer(private val engine: Player, private val undo: SkipUndo) : ForwardingPlayer(engine) {
+internal class SkipUndoPlayer(private val engine: Player, private val undo: SkipUndo,
+    private val onShuffleEnabled:()->Unit = {}) : ForwardingPlayer(engine) {
     init {
         engine.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?,reason: Int) {
@@ -39,16 +40,14 @@ internal class SkipUndoPlayer(private val engine: Player, private val undo: Skip
         if(position!=null) engine.seekTo(target,position) else action()
     }
 
-    override fun seekToPreviousMediaItem()=previous(engine.hasPreviousMediaItem() && !engine.isPlayingAd) {
-        engine.seekToPreviousMediaItem()
+    private fun previousNavigates(force:Boolean):Boolean {
+        if(engine.isPlayingAd || !engine.hasPreviousMediaItem())return false
+        return PlaybackRestoration.previousAction(engine.currentMediaItemIndex,engine.previousMediaItemIndex,
+            engine.currentPosition,engine.maxSeekToPreviousPosition,
+            force||(engine.isCurrentMediaItemLive&&!engine.isCurrentMediaItemSeekable)).navigates
     }
-
-    override fun seekToPrevious() {
-        val navigates=engine.hasPreviousMediaItem() && !engine.isPlayingAd &&
-            ((engine.isCurrentMediaItemLive && !engine.isCurrentMediaItemSeekable) ||
-                engine.currentPosition<=engine.maxSeekToPreviousPosition)
-        previous(navigates) { engine.seekToPrevious() }
-    }
+    override fun seekToPreviousMediaItem()=previous(previousNavigates(true)) { engine.seekToPreviousMediaItem() }
+    override fun seekToPrevious()=previous(previousNavigates(false)) { engine.seekToPrevious() }
 
     override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
         if(mediaItemIndex!=engine.currentMediaItemIndex)undo.invalidate()
@@ -61,8 +60,10 @@ internal class SkipUndoPlayer(private val engine: Player, private val undo: Skip
     }
 
     override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
-        if(shuffleModeEnabled!=engine.shuffleModeEnabled)undo.invalidate()
+        val changed=shuffleModeEnabled!=engine.shuffleModeEnabled
+        if(changed)undo.invalidate()
         engine.shuffleModeEnabled=shuffleModeEnabled
+        if(changed&&shuffleModeEnabled)onShuffleEnabled()
     }
 
     override fun setRepeatMode(repeatMode: Int) {

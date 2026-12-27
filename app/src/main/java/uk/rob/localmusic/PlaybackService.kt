@@ -13,6 +13,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.PlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
@@ -38,6 +39,15 @@ class PlaybackService : MediaLibraryService() {
     private var pendingResumeOrder: PendingResumeOrder? = null
     private var selectionAwaitingCallback = false
     private var selectionExpectedQueue: List<String>? = null
+    private var selectionShuffleOrder: List<Int>? = null
+    private var checkpointTimeline: Timeline? = null
+    private var checkpointIds: List<String> = emptyList()
+    private var checkpointOrder: List<Int>? = null
+    private var checkpointShuffled = false
+    private var portableRoot: String? = null
+    private var portableSnapshot: Snapshot? = null
+    private var portableIds: List<String>? = null
+    private var portableResult: List<String>? = null
     private var shuffleChangedDuringStartup = false
     private var repeatChangedDuringStartup = false
 
@@ -65,9 +75,30 @@ class PlaybackService : MediaLibraryService() {
         val player=session?.player?:return
         // Never persist the empty player, a half-applied selection or a passive restore.
         if(!restoreGate.canCheckpoint || player.mediaItemCount==0 || player.currentMediaItemIndex !in 0 until player.mediaItemCount)return
-        val saved=PlaybackCheckpoint(queueIds(player),player.currentMediaItemIndex,
+        // Immutable Media3 timelines only change on queue/source updates or shuffle
+        // changes. Reuse the same IDs/permutation for routine five-second checkpoints.
+        val timeline=player.currentTimeline
+        if(checkpointTimeline!==timeline || checkpointShuffled!=player.shuffleModeEnabled || checkpointIds.size!=player.mediaItemCount) {
+            checkpointTimeline=timeline
+            checkpointShuffled=player.shuffleModeEnabled
+            checkpointIds=queueIds(player)
+            checkpointOrder=traversalOrder(player)
+        }
+        val ids=checkpointIds
+        val root=MusicRepository.root(this)?.toString()
+        val previous=lastSaved
+        val index=MusicRepository.snapshot
+        val stable=if(previous?.queue==ids && previous.libraryRoot==root && previous.stableQueue!=null)previous.stableQueue
+            else {
+                if(portableRoot!=root || portableSnapshot!==index || portableIds!=ids){
+                    portableRoot=root;portableSnapshot=index;portableIds=ids
+                    portableResult=if(root!=null&&index!=null)NativeCore.portableQueue(ids,index.tracks)else null
+                }
+                portableResult
+            }
+        val saved=PlaybackCheckpoint(ids,player.currentMediaItemIndex,
             player.currentPosition.coerceAtLeast(0),player.playlistMetadata.title?.toString(),
-            player.shuffleModeEnabled,player.repeatMode,traversalOrder(player))
+            player.shuffleModeEnabled,player.repeatMode,checkpointOrder,stable,root)
         if(saved==lastSaved)return
         PlaybackResumeStore.write(this,saved,lastSaved)
         lastSaved=saved
@@ -82,14 +113,14 @@ class PlaybackService : MediaLibraryService() {
                 // Only probe the current candidate, not every file in a huge queue.
                 // If it is unreadable, skip its URI and try another surviving item.
                 var tracks=it.tracks
-                var plan=PlaybackRestoration.resolve(saved,tracks)
+                var plan=PlaybackRestoration.resolve(saved,tracks,tree?.toString())
                 repeat(5) {
                     val candidate=plan ?: return@repeat
                     val current=candidate.tracks[candidate.index]
                     if(readable(current))return@let ResolvedResume(saved,candidate,saved.title
                         ?: CarBrowse.inferQueueTitle(snap.tracks,snap.lists,saved.queue))
                     tracks=tracks.filterNot { t -> t.uri==current.uri }
-                    plan=PlaybackRestoration.resolve(saved,tracks)
+                    plan=PlaybackRestoration.resolve(saved,tracks,tree?.toString())
                 }
                 null
             }
@@ -100,7 +131,7 @@ class PlaybackService : MediaLibraryService() {
             // Revalidate a stale cache before falling back, including the case
             // where the cached current file has vanished after the last scan.
             val available=snap?.tracks?.mapTo(hashSetOf(),Track::uri)
-            val plan=snap?.let { PlaybackRestoration.resolve(saved,it.tracks) }
+            val plan=snap?.let { PlaybackRestoration.resolve(saved,it.tracks,tree?.toString()) }
             val currentMissing=plan!=null && !readable(plan.tracks[plan.index])
             if(available!=null && (currentMissing || saved.queue.any { it !in available })) {
                 MusicRepository.refresh(this) { fresh -> deliver(fresh.getOrNull() ?: snap) }
@@ -112,8 +143,11 @@ class PlaybackService : MediaLibraryService() {
         if(!repeatChangedDuringStartup)player.repeatMode=restored.saved.repeatMode
         player.playlistMetadata=queueMetadata(restored.title)
     }
-    private fun applyShuffleOrder(player: Player, order: List<Int>?) {
-        val valid=PlaybackRestoration.validOrder(order,player.mediaItemCount) ?: return
+    private fun applyShuffleOrder(player:Player,order:List<Int>?) {
+        checkpointTimeline=null
+        if(!player.shuffleModeEnabled || player.mediaItemCount==0)return
+        val valid=PlaybackRestoration.validOrder(order,player.mediaItemCount)
+            ?: PlaybackRestoration.shuffleOrder(player.mediaItemCount,player.currentMediaItemIndex)
         engine?.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(valid.toIntArray(),System.nanoTime()))
     }
     private fun restorePaused(player: Player, saved: PlaybackCheckpoint?, token: Long) {
@@ -125,7 +159,7 @@ class PlaybackService : MediaLibraryService() {
                 player.playWhenReady=false
                 configureResume(player,restored)
                 player.setMediaItems(restored.items,restored.plan.index,restored.plan.positionMs)
-                if(!shuffleChangedDuringStartup)applyShuffleOrder(player,restored.plan.shuffleOrder)
+                applyShuffleOrder(player,restored.plan.shuffleOrder.takeUnless{shuffleChangedDuringStartup})
                 player.prepare()
             }
             restoreGate.finishRestore(token,false)
@@ -147,11 +181,19 @@ class PlaybackService : MediaLibraryService() {
         cancelPendingResume()
         selectionAwaitingCallback=false
         selectionExpectedQueue=null
+        selectionShuffleOrder=null
         return token
     }
-    private fun finishSelection(token: Long, applied: Boolean) {
-        if(!restoreGate.finishSelection(token,applied))return
+    private fun finishSelection(token:Long,applied:Boolean) {
+        if(!restoreGate.isSelection(token))return
+        val order=selectionShuffleOrder
         selectionExpectedQueue=null
+        selectionShuffleOrder=null
+        // While installing the shared permutation the selection remains blocked
+        // from checkpoint writes; avoid re-entering finish from a timeline callback.
+        selectionAwaitingCallback=true
+        if(applied)session?.player?.let{applyShuffleOrder(it,order)}
+        if(!restoreGate.finishSelection(token,applied))return
         selectionAwaitingCallback=false
         savePlayback()
     }
@@ -164,7 +206,7 @@ class PlaybackService : MediaLibraryService() {
         if(queueIds(player)!=pending.queue)return
         pendingResumeOrder=null
         pendingResume=null
-        if(!shuffleChangedDuringStartup)applyShuffleOrder(player,pending.order)
+        applyShuffleOrder(player,pending.order.takeUnless{shuffleChangedDuringStartup})
         restoreGate.finishRestore(pending.token,true)
         savePlayback()
     }
@@ -205,7 +247,10 @@ class PlaybackService : MediaLibraryService() {
         val launch=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         engine=player
-        session=MediaLibrarySession.Builder(this,SkipUndoPlayer(player,skipUndo),Callback()).setSessionActivity(launch)
+        val transport=SkipUndoPlayer(player,skipUndo) {
+            if(!restoreGate.selectionPending && !restoreGate.explicitPending)applyShuffleOrder(player,null)
+        }
+        session=MediaLibrarySession.Builder(this,transport,Callback()).setSessionActivity(launch)
             .setMediaButtonPreferences(modeButtons(player)).build()
         player.addListener(object:Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int) {
@@ -265,9 +310,7 @@ class PlaybackService : MediaLibraryService() {
                 else artwork?.let { setArtworkUri(Artwork.playlistUri(it)) }
             }.build()).build()
 
-    private fun orderedLists(snap:Snapshot)=snap.lists.sortedWith(compareBy<MusicList>{
-        when(it.name.lowercase()){ "main"->0;"all"->1;"christmas"->2;else->3 }
-    }.thenBy{it.name.lowercase()})
+    private fun orderedLists(snap:Snapshot)=CarBrowse.orderedLists(snap.lists)
     private fun scopedItem(track:Track,listId:String,index:Int)=MusicRepository.item(track).buildUpon().setMediaId("browse/$listId/$index/${Artwork.id(track.uri)}").build()
     private fun playlistId(list:MusicList)=Artwork.id("playlist:"+list.name)
     private fun queueMetadata(title:String?):MediaMetadata =
@@ -296,16 +339,8 @@ class PlaybackService : MediaLibraryService() {
         CarBrowse.matchingLists(orderedLists(snap),query).filter{it.tracks.isNotEmpty()}.map{
             action(playlistId(it),"Play ${it.name}",false)
         } + CarBrowse.search(snap.tracks,query).map{scopedItem(it.value,"tracks",it.index)}
-    private fun voiceSelection(snap:Snapshot,query:String):Pair<List<Track>,String> {
-        if(query.isBlank())return orderedLists(snap).firstOrNull{it.name.equals("Main",true)}
-            ?.let{it.tracks to it.name} ?: (snap.tracks to "Library")
-        val lists=CarBrowse.matchingLists(orderedLists(snap),query)
-        val exact=lists.firstOrNull{it.name.equals(query.trim(),true)}
-        if(exact!=null)return exact.tracks to exact.name
-        val matches=CarBrowse.search(snap.tracks,query).map{it.value}
-        if(matches.isNotEmpty())return matches to "Search results"
-        return lists.firstOrNull()?.let{it.tracks to it.name} ?: (emptyList<Track>() to "Search results")
-    }
+    private fun voiceSelection(snap:Snapshot,query:String):Pair<List<Track>,String> =
+        CarBrowse.voiceSelection(snap.tracks,orderedLists(snap),query)
     private fun resolve(snap:Snapshot,item:MediaItem):Track? {
         val parts=item.mediaId.split("/")
         if(parts.size==4 && parts[0]=="browse")return listFor(snap,parts[1]).getOrNull(parts[2].toIntOrNull()?:-1)?.takeIf{Artwork.id(it.uri)==parts[3]}
@@ -331,15 +366,9 @@ class PlaybackService : MediaLibraryService() {
                 }))
                 CAR_QUEUE_COMMAND -> {
                     val p=session.player
-                    val t=p.currentTimeline
-                    val order=mutableListOf<Int>()
-                    var index=t.getFirstWindowIndex(p.shuffleModeEnabled)
-                    while(index!=C.INDEX_UNSET && order.size<t.windowCount) {
-                        order.add(index)
-                        index=t.getNextWindowIndex(index,Player.REPEAT_MODE_OFF,p.shuffleModeEnabled)
-                    }
+                    val order=if(p.shuffleModeEnabled)traversalOrder(p) else (0 until p.mediaItemCount).toList()
                     Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS,Bundle().apply {
-                        putIntArray("order",order.toIntArray())
+                        putIntArray("order",order?.toIntArray())
                     }))
                 }
                 else -> super.onCustomCommand(session,controller,customCommand,args)
@@ -545,13 +574,16 @@ class PlaybackService : MediaLibraryService() {
                     else->mediaItems.mapNotNull{resolve(snap,it)}
                 }
                 val index=when {
-                    action && tracks.isNotEmpty()->{
-                        val shuffled=parts!![2]=="shuffle"
-                        if(shuffled)tracks.indices.random() else 0
-                    }
+                    action->0
                     scoped->parts!![2].toIntOrNull()?:0
                     query!=null->0
                     else->startIndex
+                }
+                val requestedShuffle=when {
+                    action->parts!![2]=="shuffle"
+                    controller.uid==Process.myUid()->mediaItems.firstOrNull()?.requestMetadata?.extras
+                        ?.takeIf{it.containsKey(CarBrowse.QUEUE_SHUFFLE_KEY)}?.getBoolean(CarBrowse.QUEUE_SHUFFLE_KEY)
+                    else->null
                 }
                 val items=tracks.map(MusicRepository::item)
                 val title=when {
@@ -570,11 +602,19 @@ class PlaybackService : MediaLibraryService() {
                         finishSelection(token,false)
                         if(!future.isDone)future.setException(IllegalArgumentException("No matching playable items"))
                     } else {
-                        mediaSession.player.playlistMetadata=queueMetadata(title)
-                        if(action)mediaSession.player.shuffleModeEnabled=parts!![2]=="shuffle"
+                        val player=mediaSession.player
+                        player.playlistMetadata=queueMetadata(title)
+                        if(requestedShuffle!=null)player.shuffleModeEnabled=requestedShuffle
+                        val selected=index.coerceIn(0,items.lastIndex)
+                        // Shuffle all starts with the first item of a shared permutation;
+                        // selecting an individual song pins that song first while shuffled.
+                        val order=if(player.shuffleModeEnabled)
+                            PlaybackRestoration.shuffleOrder(items.size,selected.takeUnless{requestedShuffle==true}) else null
+                        val start=if(requestedShuffle==true)order?.firstOrNull()?:selected else selected
+                        selectionShuffleOrder=order
                         selectionExpectedQueue=items.map { it.mediaId }
                         selectionAwaitingCallback=false
-                        future.set(MediaSession.MediaItemsWithStartPosition(items,index.coerceIn(0,items.lastIndex),startPositionMs))
+                        future.set(MediaSession.MediaItemsWithStartPosition(items,start,startPositionMs))
                         handler.post {
                             if(session!=null && restoreGate.isSelection(token) && queueIds(mediaSession.player)==selectionExpectedQueue)
                                 finishSelection(token,true)
