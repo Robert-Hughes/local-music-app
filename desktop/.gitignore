@@ -1,0 +1,10 @@
+bin/
+obj/
+build/
+.nuget/
+*.user
+.vs/
+*.log
+*.dll
+*.exe
+*.pdb

@@ -1,0 +1,31 @@
+param([Parameter(Mandatory=$true)][string]$Folder)
+$ErrorActionPreference = 'Stop'
+if(Test-Path -LiteralPath $Folder){throw "Fixture destination already exists: $Folder"}
+New-Item -ItemType Directory -Path $Folder | Out-Null
+function New-SilentWav([string]$Path) {
+    # Original synthetic silence, mono 16-bit PCM at 22.05 kHz, 8 seconds.
+    $samples=22050*8
+    $stream=[IO.File]::Create($Path)
+    $w=New-Object IO.BinaryWriter($stream)
+    try {
+        $w.Write([Text.Encoding]::ASCII.GetBytes('RIFF'))
+        $w.Write([int](36+$samples*2))
+        $w.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt '))
+        $w.Write([int]16);$w.Write([int16]1);$w.Write([int16]1)
+        $w.Write([int]22050);$w.Write([int]44100);$w.Write([int16]2);$w.Write([int16]16)
+        $w.Write([Text.Encoding]::ASCII.GetBytes('data'));$w.Write([int]($samples*2))
+        $w.Write([byte[]]::new($samples*2))
+    } finally { $w.Dispose();$stream.Dispose() }
+}
+New-SilentWav (Join-Path $Folder 'First.wav')
+New-SilentWav (Join-Path $Folder 'Second.wav')
+[IO.File]::WriteAllText((Join-Path $Folder 'Fixture.m3u'),"#EXTM3U`r`nSecond.wav`r`nFirst.wav`r`nSecond.wav`r`n",[Text.UTF8Encoding]::new($false))
+Add-Type -AssemblyName System.Drawing
+$bm=New-Object Drawing.Bitmap 180,180
+$g=[Drawing.Graphics]::FromImage($bm)
+try {
+    $g.Clear([Drawing.Color]::FromArgb(18,58,205))
+    $g.FillEllipse([Drawing.Brushes]::Ivory,25,25,130,130)
+    $g.FillEllipse([Drawing.Brushes]::RoyalBlue,67,67,46,46)
+    $bm.Save((Join-Path $Folder 'Fixture.png'),[Drawing.Imaging.ImageFormat]::Png)
+} finally { $g.Dispose();$bm.Dispose() }

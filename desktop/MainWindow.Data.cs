@@ -1,0 +1,324 @@
+using System.Text.Json;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Markup;
+using Microsoft.UI.Xaml.Input;
+using static LocalMusic.Desktop.Theme;
+
+namespace LocalMusic.Desktop;
+
+internal sealed partial class MainWindow
+{
+    private ulong? searchHandle;
+    private bool initialized;
+    private bool closed;
+    private int artVersion;
+
+    private async Task Initialize()
+    {
+        if(initialized)return;initialized=true;
+        try
+        {
+            var start=launchRoot??state.Read<LocalSettings>("settings.json")?.LibraryRoot;
+            if(!string.IsNullOrWhiteSpace(start))await LoadLibrary(start,true,false);
+            else {SetStatus("Choose a folder to get started");SetEmpty();}
+        }
+        catch(Exception e){SetStatus(e.Message);}
+        refreshButton.IsEnabled=libraryRoot is not null&&!scanning;
+    }
+
+    private async Task PickFolder()
+    {
+        try
+        {
+            var picker=new Windows.Storage.Pickers.FolderPicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(this));
+            picker.SuggestedStartLocation=Windows.Storage.Pickers.PickerLocationId.MusicLibrary;
+            picker.FileTypeFilter.Add("*");
+            var folder=await picker.PickSingleFolderAsync();
+            if(folder is not null)await LoadLibrary(folder.Path,true,true);
+        }
+        catch(Exception e){SetStatus("Could not open folder picker: "+e.Message);}
+    }
+
+    private async Task LoadLibrary(string selected,bool useCache,bool changing)
+    {
+        if(scanning)return;
+        var root=LibraryStore.CanonicalRoot(selected);
+        if(!Directory.Exists(root)){SetStatus("The selected folder is unavailable.");return;}
+        bool rootChanged=libraryRoot is not null&&!root.Equals(libraryRoot,StringComparison.OrdinalIgnoreCase);
+        libraryRoot=root;artCache.SetRoot(root);
+        if(rootChanged){snapshot=null;current=null;initialRestoreDone=false;ReleaseSearch();}
+        location.Text=Path.GetFileName(root);
+        ToolTipService.SetToolTip(location,root);
+        state.Write("settings.json",new LocalSettings(root));
+        scanning=true;folderButton.IsEnabled=false;refreshButton.IsEnabled=false;
+        cancellation?.Dispose();cancellation=new();
+        var token=cancellation.Token;
+        SetStatus("Checking local files…");
+        try
+        {
+            if(useCache)
+            {
+                var cached=await Task.Run(()=>store.Cached(root),token);
+                if(cached is not null)
+                {
+                    await ApplySnapshot(cached,root,rootChanged);
+                    rootChanged=false;
+                    SetStatus("Saved library loaded · checking for changes…");
+                }
+            }
+            var fresh=await store.ScanAsync(root,message=>dispatch.TryEnqueue(()=>SetStatus(message)),token);
+            if(closed||token.IsCancellationRequested)return;
+            await ApplySnapshot(fresh,root,rootChanged);
+            SetStatus($"{fresh.Tracks.Length:N0} songs · {fresh.Lists.Length:N0} playlists"+(fresh.Errors.Length>0?$" · {fresh.Errors.Length:N0} metadata warnings":""));
+            if(scanReport is not null)WriteReport(scanReport,new
+            {
+                tracks=fresh.Tracks.Length,lists=fresh.Lists.Select(l=>new{l.Name,count=l.Members.Length,missing=l.Missing.Length,art=l.Artwork is not null}),
+                errors=fresh.Errors.Length,controls=player.SystemControlsStatus,
+                restored=new{title=player.Title,index=player.Index,position=player.Position,paused=!player.IsPlaying,shuffle=player.Shuffled,repeat=player.RepeatMode,order=player.Order,queueCount=player.Queue.Length}
+            });
+            if(smokeLog is not null&&!smokeStarted){smokeStarted=true;await SmokeTest(smokeLog);}
+        }
+        catch(OperationCanceledException){}
+        catch(Exception e){SetStatus("Library scan failed: "+e.Message);if(scanReport is not null)WriteReport(scanReport,new{error=e.Message});}
+        finally{scanning=false;folderButton.IsEnabled=true;refreshButton.IsEnabled=true;}
+    }
+
+    private async Task ApplySnapshot(Snapshot value,string root,bool rootChanged)
+    {
+        var selected=current?.Title;
+        snapshot=value;collections=LibraryStore.Collections(value);
+        ReleaseSearch(); // once per immutable snapshot, then search via compact index handle
+        searchHandle=NativeCore.Call<ulong>("search_index_create",new{tracks=value.Tracks});
+        await player.SetLibrary(root,value,rootChanged);
+        var collection=collections.FirstOrDefault(c=>c.Title==selected)??collections.FirstOrDefault(c=>!c.IsLibrary&&c.Members.Length>0)??collections.Last();
+        SelectCollection(collection);
+        if(!initialRestoreDone || player.Queue.Length==0)
+        {
+            initialRestoreDone=true;await player.Restore();
+        }
+    }
+
+    private void ReleaseSearch()
+    {
+        if(searchHandle is ulong handle){try{NativeCore.Call<bool>("search_index_release",new{handle});}catch{}searchHandle=null;}
+    }
+
+    private void SelectCollection(CollectionCard card)
+    {
+        current=card;
+        headerTitle.Text=card.Title;headerDetail.Text=card.CountText+(card.IsLibrary?" · All local audio":" · Playlist");
+        if(snapshot is not null)
+        {
+            var list=snapshot.Lists.FirstOrDefault(l=>l.Name==card.Title);
+            if(list?.Missing.Length>0)headerDetail.Text+=$" · {list.Missing.Length} unavailable";
+        }
+        search.Text="";
+        RefreshTracks();
+        BuildNavigation();
+        SetHeroArtwork(card);
+    }
+
+    private async void SetHeroArtwork(CollectionCard card)
+    {
+        int version=++artVersion;
+        collectionArt.Source=Asset(card.IsLibrary?"Library":"Playlist",102).Source;
+        var art=await artCache.Cover(card.Artwork);
+        if(version==artVersion&&art is not null)collectionArt.Source=art;
+    }
+
+    private void BuildNavigation()
+    {
+        navItems.Children.Clear();
+        foreach(var item in collections)
+        {
+            var row=new Grid{ColumnSpacing=10};
+            row.ColumnDefinitions.Add(AutoCol());row.ColumnDefinitions.Add(StarCol());
+            var im=Asset(item.IsLibrary?"Library":"Playlist",35);
+            Add(row,new Border{Child=im,CornerRadius=new CornerRadius(6),Width=35,Height=35});
+            var labels=Vertical(1);
+            labels.Children.Add(Text(item.Title,14,Ink,true));labels.Children.Add(Text(item.CountText,11,Muted));
+            Add(row,labels,0,1);
+            var active=item==current;
+            var nav=new Button
+            {
+                Content=row,HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Stretch,
+                CornerRadius=new CornerRadius(8),Padding=new Thickness(8),BorderThickness=new Thickness(active?1:0),
+                BorderBrush=active?Blue:Transparent,Background=active?Surface:Transparent,
+                Foreground=Ink
+            };
+            nav.Click+=(_,_)=>SelectCollection(item);
+            navItems.Children.Add(nav);
+            _=PopulateNavArt(item,im);
+        }
+    }
+    private async Task PopulateNavArt(CollectionCard card,Image image)
+    {
+        var art=await artCache.Cover(card.Artwork);if(art is not null)image.Source=art;
+    }
+
+    private void SetEmpty()
+    {
+        playCollection.IsEnabled=false;shuffleCollection.IsEnabled=false;
+        emptyText.Visibility=Visibility.Visible;trackCount.Text="0 songs";
+    }
+
+    private void RefreshTracks()
+    {
+        if(snapshot is null||current is null){SetEmpty();return;}
+        try
+        {
+            HashSet<int>? matches=null;
+            var query=search.Text;
+            if(!string.IsNullOrWhiteSpace(query)&&searchHandle is ulong handle)
+                matches=NativeCore.Call<int[]>("search_index_query",new{handle,mode="phone",query,rating=false,christmas=false}).ToHashSet();
+            bool filter=matches is not null;
+            visibleRows=current.Members.Select((track,position)=>(track,position))
+                .Where(p=>matches?.Contains(p.track)??true)
+                .Select(p=>new TrackRow(snapshot.Tracks[p.track],p.position,p.position)).ToArray();
+            trackList.ItemsSource=visibleRows;
+            emptyText.Text=filter?"No matching songs":"No songs in this collection";
+            emptyText.Visibility=visibleRows.Count==0?Visibility.Visible:Visibility.Collapsed;
+            trackCount.Text=filter?$"{visibleRows.Count:N0} of {current.Members.Length:N0} songs":current.CountText;
+            playCollection.IsEnabled=shuffleCollection.IsEnabled=current.Members.Length>0;
+        }
+        catch(Exception e){SetStatus("Search failed: "+e.Message);}
+    }
+
+    private Task PlaySelected()
+    {
+        if(current is not null&&trackList.SelectedItem is TrackRow row)
+            return player.StartCollection(current,false,row.MemberIndex,snapshot);
+        return Task.CompletedTask;
+    }
+
+    private static readonly string RowTemplate="""
+<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+  <Grid ColumnSpacing="12" Padding="8,6" MinHeight="62">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="38"/>
+      <ColumnDefinition Width="44"/>
+      <ColumnDefinition Width="*"/>
+      <ColumnDefinition Width="56"/>
+    </Grid.ColumnDefinitions>
+    <TextBlock Text="{Binding Number}" Foreground="#706D66" FontSize="12" VerticalAlignment="Center"/>
+    <Border Grid.Column="1" Background="#E9E0D2" CornerRadius="6" Height="44" Width="44">
+      <Grid><TextBlock Text="♪" Foreground="#123ACD" FontSize="23" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <Image Source="{Binding Art}" Stretch="UniformToFill"/></Grid>
+    </Border>
+    <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="3">
+      <TextBlock Text="{Binding Title}" Foreground="#14151A" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+      <TextBlock Text="{Binding Subtitle}" Foreground="#6D6A62" FontSize="13" TextTrimming="CharacterEllipsis"/>
+    </StackPanel>
+    <TextBlock Grid.Column="3" Text="{Binding Duration}" Foreground="#6D6A62" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+  </Grid>
+</DataTemplate>
+""";
+    private static readonly string QueueTemplate="""
+<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+  <Grid ColumnSpacing="8" Padding="5,5" MinHeight="56">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="36"/>
+      <ColumnDefinition Width="*"/>
+      <ColumnDefinition Width="20"/>
+    </Grid.ColumnDefinitions>
+    <Border Background="#E9E0D2" CornerRadius="5" Height="36" Width="36">
+      <Grid><TextBlock Text="♪" Foreground="#123ACD" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <Image Source="{Binding Art}" Stretch="UniformToFill"/></Grid>
+    </Border>
+    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+      <TextBlock Text="{Binding Title}" Foreground="#14151A" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+      <TextBlock Text="{Binding Subtitle}" Foreground="#6D6A62" FontSize="12" TextTrimming="CharacterEllipsis"/>
+    </StackPanel>
+    <TextBlock Grid.Column="2" Text="{Binding ActiveMark}" Foreground="#123ACD" FontSize="18" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+  </Grid>
+</DataTemplate>
+""";
+    private ListView CreateList(bool queue=false)
+    {
+        var list=new ListView
+        {
+            SelectionMode=ListViewSelectionMode.Single,IsItemClickEnabled=false,CanDragItems=false,
+            Background=Transparent,ItemTemplate=(DataTemplate)XamlReader.Load(queue?QueueTemplate:RowTemplate)
+        };
+        var style=new Style(typeof(ListViewItem));
+        style.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty,HorizontalAlignment.Stretch));
+        style.Setters.Add(new Setter(Control.PaddingProperty,new Thickness(0)));
+        list.ItemContainerStyle=style;
+        list.ContainerContentChanging+=async(_,args)=>
+        {
+            if(!args.InRecycleQueue&&args.Phase==0&&args.Item is TrackRow row&&!row.ArtRequested)
+            {
+                row.ArtRequested=true;
+                try{row.Art=await artCache.TrackArt(row.Track);}catch{}
+            }
+        };
+        return list;
+    }
+
+    private async void PlayerChanged()
+    {
+        if(closed)return;
+        var track=player.Current;
+        nowTitle.Text=track?.Title??"Nothing playing";
+        nowArtist.Text=track is null?"Select a track":$"{track.Artist} · {player.Title}";
+        playbackButton.Content=new FontIcon{Glyph=player.IsPlaying?"\uE769":"\uE768",FontFamily=new FontFamily("Segoe Fluent Icons"),Foreground=White,FontSize=20};
+        shuffleButton.Background=player.Shuffled?Blue:Surface;
+        shuffleButton.Content=new FontIcon{Glyph="\uE8B1",FontFamily=new FontFamily("Segoe Fluent Icons"),Foreground=player.Shuffled?White:Ink};
+        repeatButton.Background=player.RepeatMode>0?Blue:Surface;
+        repeatButton.Content=Text(player.RepeatMode==1?"1":player.RepeatMode==2?"↻":"↻",20,player.RepeatMode>0?White:Ink,true);
+        ToolTipService.SetToolTip(repeatButton,player.RepeatMode switch{1=>"Repeat one",2=>"Repeat all",_=>"Repeat off"});
+        UpdateQueue();UpdateTime();
+        if(lastTrackUri!=track?.Uri)
+        {
+            lastTrackUri=track?.Uri;playingArt.Source=Asset("Playlist",64).Source;
+            if(track is not null)
+            {
+                var art=await artCache.TrackArt(track);
+                if(lastTrackUri==track.Uri&&art is not null)playingArt.Source=art;
+            }
+        }
+        UpdateQueue();UpdateTime();
+    }
+
+    private void UpdateQueue()
+    {
+        if(ReferenceEquals(lastQueue,player.Queue)&&ReferenceEquals(lastOrder,player.Order)&&lastIndex==player.Index)return;
+        lastQueue=player.Queue;lastOrder=player.Order;lastIndex=player.Index;
+        queueTitle.Text=player.Current is null?"Not playing":player.Title;
+        queueCount.Text=$"{player.Queue.Length:N0} tracks";
+        var rows=player.Order.Select((index,pos)=>new TrackRow(player.Queue[index],pos,index)
+        {
+            ActiveMark=index==player.Index?"▶":""
+        }).ToArray();
+        queueList.ItemsSource=rows;
+        var active=rows.FirstOrDefault(r=>r.MemberIndex==player.Index);
+        if(active is not null){queueList.SelectedItem=active;queueList.ScrollIntoView(active);}
+    }
+
+    private bool lastPlaying;
+    private void UpdateTime()
+    {
+        if(lastPlaying!=player.IsPlaying)
+        {
+            lastPlaying=player.IsPlaying;
+            playbackButton.Content=new FontIcon{Glyph=lastPlaying?"\uE769":"\uE768",FontFamily=new FontFamily("Segoe Fluent Icons"),Foreground=White,FontSize=20};
+        }
+        var position=pendingSeek??player.Position;
+        var total=player.Duration;
+        elapsed.Text=TimeSpan.FromMilliseconds(Math.Max(0,position)).ToString(@"m\:ss");
+        duration.Text=TimeSpan.FromMilliseconds(Math.Max(0,total)).ToString(@"m\:ss");
+        updatingSlider=true;
+        timeline.Maximum=Math.Max(1,total);timeline.IsEnabled=player.Current is not null&&total>0;
+        timeline.Value=Math.Clamp(position,0,timeline.Maximum);
+        updatingSlider=false;
+    }
+
+    private void SetStatus(string text){status.Text=text;ToolTipService.SetToolTip(status,text);}
+    private static void WriteReport(string path,object value)
+    {
+        File.WriteAllText(path,JsonSerializer.Serialize(value,new JsonSerializerOptions(NativeCore.Json){WriteIndented=true}));
+    }
+}

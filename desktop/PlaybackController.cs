@@ -1,0 +1,220 @@
+using Microsoft.UI.Dispatching;
+using Windows.Media;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace LocalMusic.Desktop;
+
+/// <summary>UI-thread adapter; shared Rust core determines queue order, traversal, undo and restoration.</summary>
+internal sealed class PlaybackController : IDisposable
+{
+    private readonly PlaybackEngine engine;
+    private readonly AppState state;
+    private readonly DispatcherQueue dispatcher;
+    private readonly SemaphoreSlim serial=new(1,1);
+    private JsonElement? undo;
+    private bool checkpointable;
+    private bool disposed;
+    private string? root;
+    private Track[] library=[];
+    private Track[] queue=[];
+    private int[] order=[];
+    private int index=-1;
+    private long restoredPosition;
+    private bool desiredPlay;
+    private string? title;
+    private bool shuffled;
+    private int repeat;
+    private bool opening;
+    private DateTime nextSave=DateTime.UtcNow;
+
+    public event Action? Changed;
+    public event Action<string>? Error;
+    public Track[] Queue=>queue;
+    public int[] Order=>order;
+    public int Index=>index;
+    public Track? Current=>index>=0&&index<queue.Length?queue[index]:null;
+    public bool IsPlaying=>engine.Playing;
+    public long Position=>opening?restoredPosition:engine.Position;
+    public long Duration=>opening?Current?.DurationMs??0:engine.Duration>0?engine.Duration:Current?.DurationMs??0;
+    public bool Shuffled=>shuffled;
+    public int RepeatMode=>repeat;
+    public string Title=>title??"Queue";
+    public string SystemControlsStatus=>engine.SystemControlsStatus;
+    public bool Busy=>opening;
+
+    public PlaybackController(AppState state,DispatcherQueue dispatcher)
+    {
+        this.state=state;this.dispatcher=dispatcher;engine=new();
+        engine.Ended+=()=>dispatcher.TryEnqueue(async()=>await Next(false));
+        engine.Failed+=message=>dispatcher.TryEnqueue(()=>Error?.Invoke(message));
+        engine.SystemCommand+=button=>dispatcher.TryEnqueue(async()=>await HandleSystem(button));
+    }
+
+    private async Task HandleSystem(SystemMediaTransportControlsButton button)
+    {
+        switch(button)
+        {
+            case SystemMediaTransportControlsButton.Play:await SetPlaying(true);break;
+            case SystemMediaTransportControlsButton.Pause:await SetPlaying(false);break;
+            case SystemMediaTransportControlsButton.Next:await Next(true);break;
+            case SystemMediaTransportControlsButton.Previous:await Previous();break;
+        }
+    }
+
+    public Task SetLibrary(string libraryRoot,Snapshot snapshot,bool changeRoot=false)=>Run(async()=>
+    {
+        if(changeRoot&&root is not null&&root!=libraryRoot)
+        {
+            Save();engine.Clear();queue=[];order=[];index=-1;title=null;undo=null;
+            shuffled=false;repeat=0;desiredPlay=false;checkpointable=false;
+        }
+        root=libraryRoot;library=snapshot.Tracks;
+        Changed?.Invoke();await Task.CompletedTask;
+    });
+
+    public Task Restore() => Run(async()=>
+    {
+        if(queue.Length!=0||root is null)return;
+        var saved=state.Read<PlaybackCheckpoint>("playback.json");
+        if(saved is null)return;
+        // Exact shared validation, portable identity and missing-item policy.
+        var plan=NativeCore.Call<RestorePlan?>("checkpoint_resolve",new{saved,tracks=library,root});
+        if(plan is null||plan.Members.Length==0)return;
+        queue=plan.Members.Select(i=>library[i]).ToArray();
+        title=saved.Title;shuffled=saved.Shuffled;repeat=saved.RepeatMode;
+        order=plan.ShuffleOrder??(shuffled?MakeShuffle(queue.Length,plan.Index):NaturalOrder());
+        index=plan.Index;undo=null;checkpointable=false;
+        await Load(plan.Index,plan.PositionMs,false);
+    });
+
+    public Task StartCollection(CollectionCard collection,bool shuffle,int? startMember=null,Snapshot? source=null)
+    {
+        // Snapshot indexes can change during a refresh. Capture the immutable tracks before queueing a command.
+        var tracks=source?.Tracks??library;
+        var selected=collection.Members.Select(i=>tracks[i]).ToArray();
+        return Run(async()=>
+        {
+        if(selected.Length==0)return;
+        queue=selected;
+        title=collection.Title;shuffled=shuffle;
+        order=shuffle?MakeShuffle(queue.Length,startMember):NaturalOrder();
+        index=startMember??order[0];undo=null;checkpointable=true;
+        await Load(index,0,true);Save();
+        });
+    }
+
+    public Task PlayQueueIndex(int next)=>Run(async()=>
+    {
+        if(next<0||next>=queue.Length)return;
+        undo=null;checkpointable=true;
+        await Load(next,0,true);Save();
+    });
+
+    public Task Next(bool manual=true)=>Run(async()=>
+    {
+        if(index<0)return;
+        var next=NativeCore.Call<int?>("traverse",new{order,current=index,direction=1,repeatMode=repeat,manual});
+        if(next is null)
+        {
+            if(!manual){undo=null;engine.Pause();desiredPlay=false;checkpointable=true;Save();}
+            Changed?.Invoke();return;
+        }
+        if(manual&&next.Value!=index)UndoEvent(new{action="next",from=index,to=next.Value,positionMs=Position});
+        else if(!manual)UndoEvent(new{action="invalidate"});
+        checkpointable=true;
+        await Load(next.Value,0,manual?desiredPlay:true);Save();
+    });
+
+    public Task Previous(bool forcePrevious=false)=>Run(async()=>
+    {
+        if(index<0)return;
+        var p=NativeCore.Call<PreviousPlan>("previous_navigation",new
+        {
+            order,current=index,repeatMode=repeat,positionMs=Position,maxRewindMs=3000,forcePrevious
+        });
+        var undoPosition=UndoEvent(new{action="previous",current=index,previous=p.Index,navigates=p.Navigates});
+        checkpointable=true;
+        if(p.Navigates)await Load(p.Index,undoPosition??p.PositionMs,desiredPlay);
+        else engine.Seek(p.PositionMs);
+        Save();Changed?.Invoke();
+    });
+
+    private long? UndoEvent(object evt)
+    {
+        var result=NativeCore.Call<SkipUndoResult>("skip_undo",new{state=undo,@event=evt});
+        undo=result.State;return result.PositionMs;
+    }
+
+    public Task SetPlaying(bool play)=>Run(async()=>
+    {
+        if(index<0)return;
+        if(play)engine.Play();else engine.Pause();
+        desiredPlay=play;checkpointable=true;Save();Changed?.Invoke();
+        await Task.CompletedTask;
+    });
+    public Task Toggle()=>SetPlaying(!desiredPlay);
+    public Task Seek(long position)=>Run(async()=>
+    {
+        if(index>=0){engine.Seek(position);checkpointable=true;Save();Changed?.Invoke();}
+        await Task.CompletedTask;
+    });
+    public Task ToggleShuffle()=>Run(async()=>
+    {
+        shuffled=!shuffled;order=shuffled?MakeShuffle(queue.Length,index>=0?index:null):NaturalOrder();
+        UndoEvent(new{action="invalidate"});checkpointable=true;Save();Changed?.Invoke();
+        await Task.CompletedTask;
+    });
+    public Task ChangeRepeat()=>Run(async()=>
+    {
+        repeat=(repeat+1)%3;checkpointable=true;Save();Changed?.Invoke();await Task.CompletedTask;
+    });
+
+    private int[] NaturalOrder()=>Enumerable.Range(0,queue.Length).ToArray();
+    private static int[] MakeShuffle(int count,int? startIndex)
+    {
+        var seed=BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(8));
+        return NativeCore.Call<int[]>("shuffle_order",new{count,seed,startIndex});
+    }
+
+    private async Task Load(int next,long position,bool play)
+    {
+        if(next<0||next>=queue.Length)return;
+        index=next;opening=true;restoredPosition=position;desiredPlay=play;Changed?.Invoke();
+        try {await engine.OpenAsync(queue[index],position,play);}
+        catch{desiredPlay=false;checkpointable=false;throw;}
+        finally{opening=false;Changed?.Invoke();}
+    }
+
+    private async Task Run(Func<Task> operation)
+    {
+        await serial.WaitAsync();
+        try {if(!disposed)await operation();}
+        catch(Exception ex){Error?.Invoke(ex.Message);Changed?.Invoke();}
+        finally{serial.Release();}
+    }
+
+    private void Save()
+    {
+        if(!checkpointable||index<0||queue.Length==0||opening||root is null)return;
+        try
+        {
+            var ids=queue.Select(t=>t.Uri).ToArray();
+            var stable=NativeCore.Call<string[]?>("portable_queue",new{ids,tracks=library});
+            state.Write("playback.json",new PlaybackCheckpoint(ids,index,Position,title,shuffled,repeat,order,stable,root));
+            nextSave=DateTime.UtcNow.AddSeconds(10);
+        }
+        catch(Exception e){Error?.Invoke("Could not save playback: "+e.Message);}
+    }
+
+    public void Tick()
+    {
+        if(DateTime.UtcNow>=nextSave){Save();nextSave=DateTime.UtcNow.AddSeconds(10);engine.UpdateSystemTimeline();}
+    }
+
+    public void Dispose()
+    {
+        if(disposed)return;
+        Save();disposed=true;engine.Dispose();
+    }
+}

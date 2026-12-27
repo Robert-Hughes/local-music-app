@@ -1,0 +1,39 @@
+# Local Music for Windows
+
+Native Windows companion to the Android player. C# and WinUI 3 provide the Windows UI and the platform playback adapter; the shared Rust core supplies playlist interpretation, tags, searching, ordering, shuffle, traversal, previous-track undo and checkpoint resolution. A C ABI and P/Invoke connect the two in the same process: no JVM, server, IPC, webview or network service.
+
+## Build and run
+
+Requirements: Windows 11 x64 (Windows 10 build 19041+ should work, not yet tested), .NET 10 SDK, Rust x64 MSVC toolchain and Windows SDK/C++ build tools. The build restores project-local NuGet packages and uses the pinned Windows App SDK from the project. The application is unpackaged and self-contained; users don't need a separate Windows App SDK runtime installation. No administrator changes, developer settings or MSIX registration are needed to build or run the app.
+
+From the repository root:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File desktop/scripts/Build.ps1
+```
+
+The execution policy override applies to that PowerShell process only. If the shared Rust release DLL is up to date, pass `-SkipCore`; if NuGet has already restored, pass `-NoRestore`. The script prints the executable path. Close a running copy before rebuilding in the same output directory.
+
+Open Local Music, choose a local music folder and it will scan all supported audio files and local M3U/M3U8 playlists. Refresh checks changes against a cached snapshot. Use one artwork image beside a playlist with the same filename stem, e.g. `Music.m3u8` and `Music.jpg`. Library and missing artwork use original built-in icons. Music folders and files are never modified. Settings, scan cache and playback state live under the user's local app data; a test can override that with `--state-dir`.
+
+Click a collection to view it, double-click a track or hit Enter to play, or use Play all / Shuffle. The queue lists actual playback order and scrolls to the current track. Standard Windows Media Player decoding (including FLAC, WAV, MP3 and AAC on supported Windows systems) is used. Native system media controls use the same controller as buttons and keyboard commands. Space toggles playback when focus isn't on an input/control. A cold restart restores the previous queue, track, playback position and modes paused, never automatically blasting audio.
+
+## Tests
+
+After building, close other Local Music instances to keep the test's media session unambiguous, then run:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File desktop/scripts/Test.ps1
+```
+
+This creates isolated generated silent WAV fixtures and a playlist with a duplicate entry, validates the real native UI-backed controller, decoder, seek, search, playlist order, sidecar, shuffle, repeat, media transport controls, previous-track undo and separate-process paused restore. The test reports are saved under ignored `desktop/build/tests`. It does not read or modify personal music, playback state or settings. Native shared-core tests remain in `core/` and Android parity tests in `app/`.
+
+## Responsibilities
+
+- `NativeCore`: versioned ABI binding, UTF-8 JSON envelopes and Rust buffer lifetime, streamed FLAC input.
+- `LibraryStore`: read-only filesystem enumeration, Windows metadata and isolated snapshot/cache; shared core processes FLAC tags, playlist semantics, sorting and artwork resolution.
+- `PlaybackController`: serializes UI/system media commands; delegates decisions about order, shuffle, navigation, undo and restore to the Rust core. It retains only the Windows-specific state and connects those decisions to transport.
+- `PlaybackEngine`: Windows MediaPlayer/System Media Transport Controls adapter; decoding, position, seek, media session metadata and hardware/media command routing.
+- `MainWindow`: native Windows controls, virtualized track and queue rows, responsive Paper & Ink layout, local filesystem folder picker, Windows artwork thumbnails and explicit subpixel coverage for built-in vector icons.
+
+Current scope: local Windows filesystem folders; x64 builds. Media formats are subject to installed Windows codecs. Native C# WinUI rendering is separate from Android UI by design. Cross-device state synchronization, installers/signing, editing music tags, and playback on platforms other than Windows/Android are not included.
