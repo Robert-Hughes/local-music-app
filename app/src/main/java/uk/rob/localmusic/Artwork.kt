@@ -36,6 +36,8 @@ object Artwork {
     fun id(uri:String):String = MessageDigest.getInstance("SHA-256").digest(uri.toByteArray()).joinToString(""){"%02x".format(it)}
     fun uri(track:Track):Uri = Uri.parse("content://uk.rob.localmusic.artwork/v2/${id(track.uri)}")
     fun libraryUri():Uri = Uri.parse("content://uk.rob.localmusic.artwork/library/v1")
+    fun tabUri(library:Boolean,art:PlaylistArt?=null):Uri = Uri.parse(
+        "content://uk.rob.localmusic.artwork/tab/v2/"+(if(library)"library" else art?.let{id(it.cacheKey)} ?: "playlist"))
     fun load(ctx:Context, source:String, pixels:Int, done:(Bitmap?)->Unit) {
         val k=key(source,pixels)
         cache.get(k)?.let{done(it);return}
@@ -188,6 +190,53 @@ class ArtworkProvider : ContentProvider() {
         val ctx=context?:throw FileNotFoundException()
         if(!MediaHostAccess.isKnownSystemHost(ctx,Binder.getCallingUid(),callingPackage))
             throw SecurityException("Only authorized media hosts can read artwork")
+        // Legacy Android Auto root tabs tint the alpha mask, not the colours.
+        if(uri.pathSegments.size==3 && uri.pathSegments[0]=="tab" && uri.pathSegments[1]=="v2") {
+            val kind=uri.pathSegments[2]
+            val art=when {
+                kind=="library" || kind=="playlist"->null
+                kind.matches(Regex("[0-9a-f]{64}"))->MusicRepository.snapshot?.monoArtworkIndex?.get(kind)
+                    ?: throw FileNotFoundException()
+                else->throw FileNotFoundException()
+            }
+            val resource=if(kind=="library")R.drawable.car_tab_library else R.drawable.car_tab_playlist
+            val identity=Binder.clearCallingIdentity()
+            try {
+                val file=File(ctx.cacheDir,"car-tab-v2-$kind.png")
+                synchronized(this) {
+                    if(!file.exists()) {
+                        val image=Bitmap.createBitmap(96,96,Bitmap.Config.ARGB_8888)
+                        val canvas=Canvas(image)
+                        val source=art?.let{Artwork.readPlaylist(ctx,it,96)}
+                        val usable=source?.let { bitmap ->
+                            val pixels=IntArray(bitmap.width*bitmap.height)
+                            bitmap.getPixels(pixels,0,bitmap.width,0,0,bitmap.width,bitmap.height)
+                            // Reject opaque rectangles (would become white squares) and blank icons.
+                            pixels.count{(it ushr 24)<16} >= pixels.size/20 &&
+                                pixels.count{(it ushr 24)>128} >= maxOf(1,pixels.size/100)
+                        }==true
+                        if(usable) {
+                            val scale=96f/maxOf(source.width,source.height)
+                            val w=source.width*scale; val h=source.height*scale
+                            val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+                            paint.colorFilter=android.graphics.PorterDuffColorFilter(android.graphics.Color.WHITE,android.graphics.PorterDuff.Mode.SRC_IN)
+                            canvas.drawBitmap(source,null,android.graphics.RectF((96-w)/2,(96-h)/2,(96+w)/2,(96+h)/2),paint)
+                        } else {
+                            val drawable=ctx.getDrawable(resource) ?: throw FileNotFoundException()
+                            drawable.setBounds(0,0,96,96);drawable.draw(canvas)
+                        }
+                        // An unreadable custom sidecar may become readable later. Do not cache a fallback under its revision.
+                        if(art!=null && !usable) {
+                            val fallback=File(ctx.cacheDir,"car-tab-v2-playlist.png")
+                            if(!fallback.exists())fallback.outputStream().use { image.compress(Bitmap.CompressFormat.PNG,100,it) }
+                            return ParcelFileDescriptor.open(fallback,ParcelFileDescriptor.MODE_READ_ONLY)
+                        }
+                        file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG,100,it) }
+                    }
+                }
+                return ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)
+            } finally { Binder.restoreCallingIdentity(identity) }
+        }
         // The same bundled Library vector is used by the handset, CAL and the
         // legacy browser; a versioned provider URI gives old hosts raster artwork.
         if(uri.pathSegments==listOf("library","v1")) {

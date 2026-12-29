@@ -85,7 +85,8 @@ internal sealed class LibraryStore
                         name=Path.GetFileNameWithoutExtension(f.Path), location=f.Path, content, paths=sorted.Select(t=>t.Path)
                     });
                     var i = NativeCore.Call<int?>("playlist_art",new { path=f.Path,candidates=sidecars });
-                    lists.Add(playlist with { Artwork = i.HasValue ? sidecars[i.Value] : null });
+                    var mono = NativeCore.Call<int?>("playlist_mono_art",new { path=f.Path,candidates=sidecars });
+                    lists.Add(playlist with { Artwork = i.HasValue ? sidecars[i.Value] : null, MonoArtwork = mono.HasValue ? sidecars[mono.Value] : null });
                 }
                 catch { errors.Add($"{f.Path}: unreadable playlist");}
             }

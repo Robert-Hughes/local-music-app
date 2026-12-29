@@ -78,6 +78,8 @@ pub struct Playlist {
     pub missing: Vec<String>,
     #[serde(default)]
     pub artwork: Option<PlaylistArt>,
+    #[serde(default)]
+    pub mono_artwork: Option<PlaylistArt>,
 }
 impl Playlist {
     pub fn new(name: impl Into<String>, members: Vec<usize>) -> Self {
@@ -86,6 +88,7 @@ impl Playlist {
             members,
             missing: vec![],
             artwork: None,
+            mono_artwork: None,
         }
     }
 }

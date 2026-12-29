@@ -14,7 +14,7 @@ data class Track(val path: String, val uri: String, val tags: Tags, val duration
     val rating get() = tag("RATING").toIntOrNull()
     val christmas get() = tags["SEASON"].orEmpty().any { it.equals("Christmas", true) }
 }
-data class MusicList(val name: String, val tracks: List<Track>, val missing: List<String> = emptyList(), val artwork: PlaylistArt? = null)
+data class MusicList(val name: String, val tracks: List<Track>, val missing: List<String> = emptyList(), val artwork: PlaylistArt? = null, val monoArtwork: PlaylistArt? = null)
 
 /** Thin platform adapter: shared core/ owns parsing, matching and ordering policies. */
 object LibraryCore {

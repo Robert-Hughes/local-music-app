@@ -99,6 +99,10 @@ pub fn dispatch(op: &str, v: &Value) -> CoreResult<Value> {
             &field::<String>(v, "path")?,
             &field::<Vec<model::PlaylistArt>>(v, "candidates")?,
         )),
+        "playlist_mono_art" => val(library::playlist_mono_art(
+            &field::<String>(v, "path")?,
+            &field::<Vec<model::PlaylistArt>>(v, "candidates")?,
+        )),
         "artwork_revision" => val(library::artwork_revision(&field::<model::PlaylistArt>(
             v, "art",
         )?)),

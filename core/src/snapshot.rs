@@ -52,7 +52,7 @@ pub fn decode(bytes: &[u8], root: &str) -> Result<Snapshot> {
     }
     let mut d = Decoder { b: bytes };
     let version = d.i32()?;
-    if !(1..=2).contains(&version) {
+    if !(1..=3).contains(&version) {
         return Err("Invalid snapshot version".into());
     }
     if d.string()? != root {
@@ -104,11 +104,26 @@ pub fn decode(bytes: &[u8], root: &str) -> Result<Snapshot> {
         } else {
             None
         };
+        let mono_artwork = if version >= 3 {
+            match d.bytes(1)?[0] {
+                0 => None,
+                1 => Some(PlaylistArt {
+                    path: d.string()?,
+                    uri: d.string()?,
+                    modified: d.i64()?,
+                    size: d.i64()?,
+                }),
+                _ => return Err("Invalid mono artwork marker".into()),
+            }
+        } else {
+            None
+        };
         lists.push(Playlist {
             name,
             members,
             missing,
             artwork,
+            mono_artwork,
         });
     }
     let errors = d.strings()?;
@@ -162,7 +177,16 @@ impl Encoder {
 }
 pub fn encode(root: &str, snapshot: &Snapshot) -> Result<Vec<u8>> {
     let mut e = Encoder { b: vec![] };
-    e.i32(2)?;
+    let version = if snapshot
+        .lists
+        .iter()
+        .any(|list| list.mono_artwork.is_some())
+    {
+        3
+    } else {
+        2
+    };
+    e.i32(version)?;
     e.string(root)?;
     e.count(snapshot.tracks.len())?;
     for track in &snapshot.tracks {
@@ -194,6 +218,17 @@ pub fn encode(root: &str, snapshot: &Snapshot) -> Result<Vec<u8>> {
             e.i64(art.size)?;
         } else {
             e.bytes(&[0])?;
+        }
+        if version >= 3 {
+            if let Some(art) = &list.mono_artwork {
+                e.bytes(&[1])?;
+                e.string(&art.path)?;
+                e.string(&art.uri)?;
+                e.i64(art.modified)?;
+                e.i64(art.size)?;
+            } else {
+                e.bytes(&[0])?;
+            }
         }
     }
     e.strings(&snapshot.errors)?;

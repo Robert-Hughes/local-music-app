@@ -13,7 +13,7 @@ public sealed record Track(string Path, string Uri, IReadOnlyDictionary<string, 
 }
 
 public sealed record PlaylistArt(string Path, string Uri, long Modified, long Size);
-public sealed record Playlist(string Name, int[] Members, string[] Missing, PlaylistArt? Artwork = null);
+public sealed record Playlist(string Name, int[] Members, string[] Missing, PlaylistArt? Artwork = null, PlaylistArt? MonoArtwork = null);
 public sealed record Snapshot(Track[] Tracks, Playlist[] Lists, string[] Errors);
 public sealed record Metadata(IReadOnlyDictionary<string,List<string>> Tags, long DurationMs);
 public sealed record PlaybackCheckpoint(string[] Queue, int Index, long PositionMs, string? Title,

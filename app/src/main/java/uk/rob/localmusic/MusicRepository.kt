@@ -16,6 +16,7 @@ import java.util.concurrent.Executors
 
 data class Snapshot(val tracks: List<Track>, val lists: List<MusicList>, val errors: List<String>) {
     val artworkIndex:Map<String,Track> by lazy { tracks.associateBy { Artwork.id(it.uri) } }
+    val monoArtworkIndex:Map<String,PlaylistArt> by lazy { lists.mapNotNull { it.monoArtwork }.associateBy { Artwork.id(it.cacheKey) } }
     val playlistArtworkIndex:Map<String,PlaylistArt> by lazy { lists.mapNotNull { it.artwork }.associateBy { Artwork.id(it.cacheKey) } }
 }
 
@@ -185,7 +186,7 @@ object MusicRepository {
             try {
                 val content=resolver.openInputStream(f.uri)!!.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 LibraryCore.playlist(f.path.substringAfterLast('/').substringBeforeLast('.'),f.path,content,tracks)
-                    .copy(artwork=PlaylistArtworkMatcher.find(f.path,images))
+                    .copy(artwork=PlaylistArtworkMatcher.find(f.path,images),monoArtwork=PlaylistArtworkMatcher.findMono(f.path,images))
             } catch(e:Exception) { errors.add("${f.path}: unreadable playlist"); null }
         }.sortedBy { it.name.lowercase() }
         val generated = LibraryCore.generated(tracks,filePlaylists.map(MusicList::name))

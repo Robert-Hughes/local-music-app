@@ -287,7 +287,17 @@ class PlaybackService : MediaLibraryService() {
         lastSaved=PlaybackResumeStore.read(this)
         restorePaused(player,lastSaved,restoreGate.startupToken)
         handler.postDelayed(checkpoint,5000)
-        MusicRepository.scan(this) { result -> if(result.isSuccess) MusicRepository.refresh(this) }
+        MusicRepository.scan(this) { result ->
+            val initial=result.getOrNull() ?: return@scan
+            MusicRepository.refresh(this) { fresh ->
+                val updated=fresh.getOrNull() ?: return@refresh
+                // A cached v2 snapshot may initially lack mono artwork. Revalidation
+                // can change navigation artwork without changing the playlist names.
+                fun rootTabs(snap:Snapshot)=orderedLists(snap).map{Triple(it.name,it.tracks.size,it.monoArtwork)}
+                if(rootTabs(initial)!=rootTabs(updated) || initial.tracks.size!=updated.tracks.size)
+                    handler.post { session?.notifyChildrenChanged("root",updated.lists.size+1,null) }
+            }
+        }
     }
     // Media3 asks for the legacy browser binder using a placeholder controller
     // with an unknown UID. Authenticate the actual controller in onConnect.
@@ -303,11 +313,10 @@ class PlaybackService : MediaLibraryService() {
         engine=null
         super.onDestroy()
     }
-    private fun folder(id:String,name:String,subtitle:String="",type:Int=MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS,artwork:PlaylistArt?=null)=MediaItem.Builder().setMediaId(id).setMediaMetadata(
+    private fun folder(id:String,name:String,subtitle:String="",type:Int=MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS,tab:Boolean=false,monoArtwork:PlaylistArt?=null)=MediaItem.Builder().setMediaId(id).setMediaMetadata(
         MediaMetadata.Builder().setTitle(name).setSubtitle(subtitle).setIsBrowsable(true).setIsPlayable(false)
             .setMediaType(type).apply {
-                if(id=="tracks")setArtworkUri(Artwork.libraryUri())
-                else artwork?.let { setArtworkUri(Artwork.playlistUri(it)) }
+                if(tab)setArtworkUri(Artwork.tabUri(id=="tracks",monoArtwork))
             }.build()).build()
 
     private fun orderedLists(snap:Snapshot)=CarBrowse.orderedLists(snap.lists)
@@ -435,8 +444,8 @@ class PlaybackService : MediaLibraryService() {
                 val snap=result.getOrNull()
                 val children=when{
                     snap==null->emptyList()
-                    parentId=="root"->orderedLists(snap).map{l->folder("playlist/${playlistId(l)}",l.name,"${l.tracks.size} songs",artwork=l.artwork)}+
-                        folder("tracks","Library","${snap.tracks.size} songs",MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
+                    parentId=="root"->orderedLists(snap).map{l->folder("playlist/${playlistId(l)}",l.name,"${l.tracks.size} songs",tab=true,monoArtwork=l.monoArtwork)}+
+                        folder("tracks","Library","${snap.tracks.size} songs",MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,tab=true)
                     parentId=="tracks"->browseList(snap,"tracks")
                     parentId.startsWith("playlist/")->browseList(snap,parentId.substringAfter('/'))
                     parentId.startsWith("range/")->{

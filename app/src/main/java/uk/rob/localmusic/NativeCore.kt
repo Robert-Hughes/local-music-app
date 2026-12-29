@@ -69,9 +69,10 @@ internal data class CorePlaylist(
     val name:String,
     val members:List<Int>,
     val missing:List<String>,
-    val artwork:PlaylistArt?
+    val artwork:PlaylistArt?,
+    val monoArtwork:PlaylistArt? = null
 ) {
-    fun toMusicList(tracks:List<Track>):MusicList=MusicList(name,members.map(tracks::get),missing,artwork)
+    fun toMusicList(tracks:List<Track>):MusicList=MusicList(name,members.map(tracks::get),missing,artwork,monoArtwork)
 }
 internal data class CoreSnapshot(val tracks:List<Track>,val lists:List<CorePlaylist>,val errors:List<String>)
 internal data class CoreCalBrowse(val direct:Int,val groups:List<List<Int>>)

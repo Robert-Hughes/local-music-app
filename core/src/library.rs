@@ -209,6 +209,23 @@ pub fn playlist_art(path: &str, candidates: &[PlaylistArt]) -> Option<usize> {
         .min_by_key(|(_, art)| (image_rank(&art.path), &art.path, &art.uri))
         .map(|(i, _)| i)
 }
+/// A legacy tab icon is distinct from the full-colour playlist art.
+pub fn playlist_mono_art(path: &str, candidates: &[PlaylistArt]) -> Option<usize> {
+    if !matches!(ext(filename(path)).as_str(), "m3u" | "m3u8") {
+        return None;
+    }
+    let stem = format!("{}.mono", lower(base(filename(path))));
+    candidates
+        .iter()
+        .enumerate()
+        .filter(|(_, art)| {
+            parent(&art.path) == parent(path)
+                && ext(&art.path) == "png"
+                && lower(base(filename(&art.path))) == stem
+        })
+        .min_by_key(|(_, art)| (&art.path, &art.uri))
+        .map(|(i, _)| i)
+}
 pub fn artwork_revision(art: &PlaylistArt) -> String {
     format!("{}|{}|{}", art.uri, art.modified, art.size)
 }

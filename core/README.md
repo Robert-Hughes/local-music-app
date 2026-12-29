@@ -54,6 +54,7 @@ A snapshot is `{"tracks":[...],"lists":[...],"errors":[]}`.
 | `order_lists` | `{"names":[...]}` | original indexes in Main, All, Christmas, alphabetical order |
 | `is_image` | `{"path":"Main.png"}` | boolean |
 | `playlist_art` | `{"path":"Main.m3u","candidates":[...]}` | candidate index or null |
+| `playlist_mono_art` | `{"path":"Main.m3u","candidates":[...]}` | same-directory Main.mono.png candidate index or null |
 | `artwork_revision` | `{"art":{...}}` | revision string |
 | `relative_artwork_directories` | `{"track":"a/b/CD1/song.flac"}` | nearest root-relative folder(s), then album parent for disc folders |
 | `artwork_directories` | `{"root":"primary:Music","track":"primary:Music/a/song.flac"}` | validated Android document directory IDs |
@@ -76,8 +77,8 @@ A snapshot is `{"tracks":[...],"lists":[...],"errors":[]}`.
 | `checkpoint_resolve` | `{"saved":{...},"tracks":[...],"root":"root identity"}` | restored plan or null |
 | `restore_gate` | `{"state":null,"event":{"action":"status"}}` | state, token, optional result/issuedToken, checkpoint flags |
 | `skip_undo` | `{"state":null,"event":{"action":"next","from":0,"to":1,"positionMs":42000}}` | state, positionMs (null until actual previous) |
-| `snapshot_encode` | `{"root":"opaque root identity","snapshot":{...}}` | base64 of compatibility v2 snapshot |
-| `snapshot_decode` | `{"root":"opaque root identity","data":"base64"}` | snapshot; accepts v1 or v2 |
+| `snapshot_encode` | `{"root":"opaque root identity","snapshot":{...}}` | base64 of v2 snapshot (v3 when mono artwork present) |
+| `snapshot_decode` | `{"root":"opaque root identity","data":"base64"}` | snapshot; accepts v1, v2 or v3 |
 | `flac_decode` | `{"data":"base64 metadata bytes"}` | tags and duration; use streaming for real files |
 
 A checkpoint is `{"queue":["locator1","locator2"],"index":0,"positionMs":42000,"title":"Main","shuffled":true,"repeatMode":2,"shuffleOrder":[0,1],"stableQueue":null,"libraryRoot":null}`.

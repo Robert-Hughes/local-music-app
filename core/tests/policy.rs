@@ -249,6 +249,7 @@ fn snapshot_v2_roundtrip_root_scope_duplicate_references_and_reject_truncation()
             members: vec![0, 0],
             missing: vec!["missing.flac".into()],
             artwork: Some(art("Main.png")),
+            mono_artwork: None,
         }],
         errors: vec!["test".into()],
     };
@@ -549,4 +550,32 @@ fn voice_search_prioritizes_exact_playlist_then_track_matches() {
         "Christmas"
     );
     assert_eq!(lib::voice_select(&tracks, &lists, " ").name, "Main");
+}
+
+#[test]
+fn mono_artwork_is_separate_and_snapshot_v3_roundtrips() {
+    let candidates = [
+        art("lists/Main.png"),
+        art("lists/main.MONO.PNG"),
+        art("other/Main.mono.png"),
+        art("lists/Main.mono.jpg"),
+    ];
+    assert_eq!(lib::playlist_art("lists/Main.m3u", &candidates), Some(0));
+    assert_eq!(
+        lib::playlist_mono_art("lists/Main.m3u", &candidates),
+        Some(1)
+    );
+    assert_eq!(lib::playlist_mono_art("lists/Other.m3u", &candidates), None);
+    assert_eq!(lib::playlist_mono_art("lists/Main.flac", &candidates), None);
+    let mut list = Playlist::new("Main", vec![]);
+    list.artwork = Some(candidates[0].clone());
+    list.mono_artwork = Some(candidates[1].clone());
+    let snap = Snapshot {
+        tracks: vec![],
+        lists: vec![list],
+        errors: vec![],
+    };
+    let bytes = snapshot::encode("root", &snap).unwrap();
+    assert_eq!(i32::from_be_bytes(bytes[..4].try_into().unwrap()), 3);
+    assert_eq!(snapshot::decode(&bytes, "root").unwrap(), snap);
 }

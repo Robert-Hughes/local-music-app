@@ -10,7 +10,7 @@ object SnapshotStore {
     fun write(stream:OutputStream,root:String,snapshot:Snapshot) {
         val indices=snapshot.tracks.mapIndexed{index,track->track.uri to index}.toMap()
         val dto=CoreSnapshot(snapshot.tracks,snapshot.lists.map{list->
-            CorePlaylist(list.name,list.tracks.map{indices.getValue(it.uri)},list.missing,list.artwork)
+            CorePlaylist(list.name,list.tracks.map{indices.getValue(it.uri)},list.missing,list.artwork,list.monoArtwork)
         },snapshot.errors)
         stream.write(NativeCore.encodeSnapshot(root,dto))
         stream.flush()
