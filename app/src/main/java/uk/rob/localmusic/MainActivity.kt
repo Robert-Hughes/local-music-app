@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -307,18 +308,41 @@ class MainActivity:Activity(){
         if(show){searchBox.requestFocus();(getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(searchBox,InputMethodManager.SHOW_IMPLICIT)}
         else{(getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(searchBox.windowToken,0);searchBox.setText("");root.requestFocus()}
     }
+    // Component state is the persisted preference. The playback service and
+    // phone activity remain enabled, and the running playback process survives.
+    private val carTemplateComponent get()=ComponentName(this,LocalMusicCarService::class.java)
+    private fun forceLegacyCarUi():Boolean = when(packageManager.getComponentEnabledSetting(carTemplateComponent)) {
+        PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+        PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER,
+        PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED->true
+        else->false
+    }
+    private fun setForceLegacyCarUi(force:Boolean) {
+        runCatching {
+            packageManager.setComponentEnabledSetting(carTemplateComponent,
+                if(force)PackageManager.COMPONENT_ENABLED_STATE_DISABLED else PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+                PackageManager.DONT_KILL_APP)
+        }.onSuccess {
+            Toast.makeText(this,if(force)"Legacy Android Auto UI selected. Reconnect Android Auto."
+                else "Automatic Android Auto UI selected. Reconnect Android Auto.",Toast.LENGTH_LONG).show()
+        }.onFailure {
+            Toast.makeText(this,"Couldn't change Android Auto UI",Toast.LENGTH_LONG).show()
+        }
+    }
     private fun showMenu(anchor:View){
         PopupMenu(this,anchor).apply{
             menu.add(0,1,0,"Choose Music folder");menu.add(0,2,0,"Refresh library")
             menu.add(0,3,0,"Rated 3 or above").setCheckable(true).isChecked=ratingFilter
             menu.add(0,4,0,"Christmas tracks only").setCheckable(true).isChecked=christmasFilter
             menu.add(0,6,0,"View queue")
+            menu.add(0,7,0,"Force legacy Android Auto UI").setCheckable(true).isChecked=forceLegacyCarUi()
             setOnMenuItemClickListener{item->when(item.itemId){
                 1->chooseFolder()
                 2->{Artwork.clear();heroKey=null;scan(true)}
                 3->{if(homeMode)openDetail(null);ratingFilter=!ratingFilter;showTracks()}
                 4->{if(homeMode)openDetail(null);christmasFilter=!christmasFilter;showTracks()}
                 6->showQueue()
+                7->setForceLegacyCarUi(!forceLegacyCarUi())
             };true};show()
         }
     }
