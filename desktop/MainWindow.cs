@@ -54,7 +54,8 @@ internal sealed partial class MainWindow : Window
     private Button folderButton=null!,refreshButton=null!,playCollection=null!,shuffleCollection=null!;
     private Button playbackButton=null!,queueButton=null!;
     private TransportToggle shuffleButton=null!,repeatButton=null!;
-    private Slider timeline=null!;
+    private Slider timeline=null!,volumeSlider=null!;
+    private Button muteButton=null!;
     private TextBlock emptyText=null!;
     private IReadOnlyList<TrackRow> visibleRows=Array.Empty<TrackRow>();
 
@@ -227,12 +228,34 @@ internal sealed partial class MainWindow : Window
         // Reserve the video controls' footprint even when hidden, so opening
         // Now Playing does not move the transport, seek bar, or queue button.
         var options=new Grid{ColumnSpacing=8,VerticalAlignment=VerticalAlignment.Center};
-        options.ColumnDefinitions.Add(new(){Width=new GridLength(78)});options.ColumnDefinitions.Add(AutoCol());
-        videoControls=Horizontal(6);videoControls.Visibility=Visibility.Collapsed;videoControls.Children.Add(videoButton);videoControls.Children.Add(BuildVideoOptions());
-        Add(options,videoControls);Add(options,queueButton,0,1);Add(grid,options,0,2);
+        options.ColumnDefinitions.Add(new(){Width=new GridLength(72)});options.ColumnDefinitions.Add(AutoCol());options.ColumnDefinitions.Add(AutoCol());
+        videoControls=Horizontal(0);videoControls.Visibility=Visibility.Collapsed;
+        videoButton.CornerRadius=new CornerRadius(9,0,0,9);
+        videoButton.BorderThickness=new Thickness(1,1,0,1);
+        var dropdown=BuildVideoOptions();
+        dropdown.CornerRadius=new CornerRadius(0,9,9,0);
+        videoControls.Children.Add(videoButton);videoControls.Children.Add(dropdown);
+        muteButton=Icon("\uE767","Mute");muteButton.Width=34;
+        volumeSlider=new Slider{Minimum=0,Maximum=100,Value=player.Volume,StepFrequency=1,SmallChange=5,LargeChange=10,
+            Width=85,Height=26,Foreground=Blue,VerticalAlignment=VerticalAlignment.Center,IsThumbToolTipEnabled=true};
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(volumeSlider,"Player volume");
+        muteButton.Click+=(_,_)=>{player.SetVolume(player.Volume,!player.Muted);UpdateVolume();};
+        volumeSlider.ValueChanged+=(_,e)=>{player.SetVolume((int)e.NewValue,false);UpdateVolume();};
+        var volumeControls=Horizontal(5);volumeControls.Children.Add(muteButton);volumeControls.Children.Add(volumeSlider);
+        UpdateVolume();
+        Add(options,videoControls);Add(options,volumeControls,0,1);Add(options,queueButton,0,2);Add(grid,options,0,2);
         return grid;
     }
 
+    private void UpdateVolume()
+    {
+        var quiet=player.Muted||player.Volume==0;
+        if(muteButton.Content is StackPanel stack&&stack.Children[0] is FontIcon glyph)glyph.Glyph=quiet?"\uE74F":"\uE767";
+        var hint=player.Muted?"Unmute":$"Mute ({player.Volume}%)";
+        ToolTipService.SetToolTip(muteButton,hint);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(muteButton,hint);
+        ToolTipService.SetToolTip(volumeSlider,$"Volume: {player.Volume}%");
+    }
     private void ToggleQueue(){if(nowPlaying)nowQueueVisible=!nowQueueVisible;else queueVisible=!queueVisible;LayoutBody();}
     private async void RootKeyDown(object sender,KeyRoutedEventArgs e)
     {

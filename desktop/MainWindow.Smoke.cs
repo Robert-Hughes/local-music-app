@@ -9,7 +9,10 @@ internal sealed partial class MainWindow
         public bool Closed {get;private set;}
         public bool Playing {get;private set;}
         public long Position {get;private set;}
-        public long Duration=>30000;
+        public long Duration {get;set;}=30000;
+        public int Volume {get;private set;}=100;
+        public bool Muted {get;private set;}
+        public void SetVolume(int level,bool muted){Volume=level;Muted=muted;}
         public event Action? Ended {add{} remove{}}
         public event Action<bool>? PlaybackChanged {add{} remove{}}
         public event Action<string>? Failed;
@@ -183,7 +186,7 @@ internal sealed partial class MainWindow
                 VideoLink.Prioritise(links,"lyrics",links[0].Id)[0].Kind=="music");
             Check("library view starts with video controls hidden",!nowPlaying&&videoControls.Visibility==Microsoft.UI.Xaml.Visibility.Collapsed);
             rootGrid.UpdateLayout();
-            var stableControls=new Microsoft.UI.Xaml.FrameworkElement[]{nowPlayingToggle,playingArtButton,nowTitle,playbackButton,timeline,queueButton};
+            var stableControls=new Microsoft.UI.Xaml.FrameworkElement[]{nowPlayingToggle,playingArtButton,nowTitle,playbackButton,timeline,muteButton,volumeSlider,queueButton};
             (double X,double Y,double Width,double Height) Bounds(Microsoft.UI.Xaml.FrameworkElement element)
             {
                 var p=element.TransformToVisual(rootGrid).TransformPoint(new Windows.Foundation.Point(0,0));
@@ -206,6 +209,16 @@ internal sealed partial class MainWindow
             bool wasLibraryQueueVisible=queueVisible;
             ToggleQueue();Check("Now Playing can open its own queue",nowQueueVisible&&queueVisible==wasLibraryQueueVisible);
             ToggleQueue();Check("Now Playing queue closes independently",!nowQueueVisible&&queueVisible==wasLibraryQueueVisible);
+            using(var probe=new YouTubeSource(new Grid(),state.DirectoryPath,"xSdHina-fTk"))
+            {
+                probe.Seek(5000);
+                probe.ApplyTimeSample(2,0,0);
+                probe.ApplyTimeSample(1,0,30000);
+                Check("video ignores stale zero position during startup seek",probe.Position==5000&&probe.Duration==30000);
+                probe.ApplyTimeSample(1,5200,30000);
+                probe.ApplyTimeSample(1,5400,0);
+                Check("video accepts confirmed seek and ignores zero-duration sample",probe.Position==5200&&probe.Duration==30000);
+            }
             var savedFactory=player.CreateVideo;
             var previousItem=player.Queue[player.Index];
             var alternatives=new List<VideoStub>();
@@ -213,27 +226,45 @@ internal sealed partial class MainWindow
             {
                 player.Queue[player.Index]=sample;
                 player.CreateVideo=id=>{
-                    var stub=new VideoStub();
+                    var stub=new VideoStub{Duration=0};
                     alternatives.Add(stub);
                     return stub;
                 };
+                var localDuration=player.Duration;
+                var localPosition=player.Position;
+                player.SetVolume(37,true);
                 await player.ChooseVideo("lyrics");
+                UpdateTime();
+                Check("video startup retains local timeline and slider",player.VideoDuration==0&&player.Duration==localDuration&&
+                    Math.Abs(player.Position-localPosition)<500&&timeline.IsEnabled&&Math.Abs(timeline.Value-localPosition)<1000&&timeline.Maximum==localDuration);
+                Check("video inherits player volume and mute",alternatives[0].Volume==37&&alternatives[0].Muted);
+                player.SetVolume(61,false);
+                Check("volume updates active video",alternatives[0].Volume==61&&!alternatives[0].Muted);
+                alternatives[0].Duration=30000;
+                UpdateTime();
+                Check("video duration replaces provisional local duration",player.Duration==30000&&timeline.Maximum==30000);
                 Check("lyrics selected first",player.ActiveLink==links[1]);
+                var menu=(MenuFlyout)videoOptions.Flyout;
+                PopulateVideoOptions(menu);
+                Check("video menu contains only current track choices",menu.Items.Count==2&&
+                    menu.Items[0] is ToggleMenuFlyoutItem first&&first.Text=="Music video"&&!first.IsChecked&&
+                    menu.Items[1] is ToggleMenuFlyoutItem second&&second.Text=="Lyrics"&&second.IsChecked);
                 alternatives[0].Seek(1950);
                 alternatives[0].Reject();
                 await Task.Delay(200);
                 Check("failed video advances in order without changing preference",
                     player.ActiveLink==links[0]&&player.Preference=="lyrics"&&alternatives.Count==2&&
                     alternatives[0].Closed&&player.Position==1950&&!player.IsPlaying);
-                await player.ChooseVideo("lyrics",links[0].Id);
-                Check("one-track override preserves preference",player.ActiveLink==links[0]&&player.Preference=="lyrics");
+                await player.ChooseVideo("music",links[0].Id);
+                Check("explicit video selection updates persistent kind",player.ActiveLink==links[0]&&player.Preference=="music");
                 await player.SetVideoMode(false);
                 await player.SetVideoMode(true);
-                Check("preference survives override",player.ActiveLink==links[1]);
+                Check("selected kind survives switching video mode",player.ActiveLink==links[0]&&player.Preference=="music");
             }
             finally
             {
                 await player.SetVideoMode(false);
+                player.SetVolume(100,false);
                 player.CreateVideo=savedFactory;
                 player.Queue[player.Index]=previousItem;
                 await player.Seek(1700);
@@ -241,6 +272,9 @@ internal sealed partial class MainWindow
             }
             await player.ChooseVideo("lyrics");
             Check("untagged tracks retain preference",player.Preference=="lyrics"&&!player.ShowingVideo);
+            PopulateVideoOptions((MenuFlyout)videoOptions.Flyout);
+            Check("untagged track menu offers no unavailable choices",((MenuFlyout)videoOptions.Flyout).Items is {Count:1} noChoices&&
+                noChoices[0] is MenuFlyoutItem unavailable&&!unavailable.IsEnabled);
             await player.ChooseVideo("");
             await player.SetVideoMode(true);
             Check("untagged video mode stays local",player.VideoMode&&!player.ShowingVideo&&!player.IsPlaying);
@@ -252,12 +286,23 @@ internal sealed partial class MainWindow
                 tags["MUSICVIDEO"]=["https://youtu.be/"+testId];
                 player.Queue[player.Index]=original with {Tags=tags};
                 await player.SetVideoMode(true);
-                for(int i=0;i<220&&player.ShowingVideo&&player.Duration==0;i++)await Task.Delay(100);
-                Check("YouTube cue",player.ShowingVideo&&!player.IsPlaying&&player.Duration>0,
+                for(int i=0;i<220&&player.ShowingVideo&&player.VideoDuration==0;i++)await Task.Delay(100);
+                Check("YouTube cue",player.ShowingVideo&&!player.IsPlaying&&player.VideoDuration>0,
                     new{player.Duration,player.Position,status.Text});
                 if(player.ShowingVideo && videoPanel.Children[0] is WebView2 browser)
                 {
                     browser.CoreWebView2.IsMuted=true;
+                    // WebView stays muted at its device boundary; verify native
+                    // volume and mute still reach the actual iframe API.
+                    player.SetVolume(37,true);
+                    await Task.Delay(350);
+                    var volumeState=await browser.ExecuteScriptAsync("[player.getVolume(),player.isMuted()]");
+                    Check("live video receives volume and mute",volumeState=="[37,true]",volumeState);
+                    player.SetVolume(61,false);
+                    await Task.Delay(350);
+                    volumeState=await browser.ExecuteScriptAsync("[player.getVolume(),player.isMuted()]");
+                    Check("live video receives unmute and volume",volumeState=="[61,false]",volumeState);
+                    player.SetVolume(100,false);
                     await player.SetPlaying(true);
                     for(int i=0;i<120 && player.ShowingVideo && !player.IsPlaying;i++)await Task.Delay(100);
                     await Task.Delay(800);
@@ -277,7 +322,7 @@ internal sealed partial class MainWindow
                 await Task.Delay(300);
                 Check("video timestamp return",!player.IsPlaying&&Math.Abs(player.Position-1700)<500,player.Position);
                 await player.SetVideoMode(true);
-                for(int i=0;i<150&&player.ShowingVideo&&player.Duration==0;i++)await Task.Delay(100);
+                for(int i=0;i<150&&player.ShowingVideo&&player.VideoDuration==0;i++)await Task.Delay(100);
                 if(player.ShowingVideo && videoPanel.Children[0] is WebView2 retry)
                 {
                     await retry.ExecuteScriptAsync("setTimeout(()=>send('error',{code:101}),100)");

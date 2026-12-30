@@ -45,7 +45,14 @@ internal sealed class PlaybackController : IDisposable
     // Display the action the user can take, not the decoder's transient state during a track change.
     public bool WantsPlayback=>index>=0&&desiredPlay;
     public long Position=>opening?restoredPosition:video?.Position??engine.Position;
-    public long Duration=>video?.Duration??(opening?Current?.DurationMs??0:engine.Duration>0?engine.Duration:Current?.DurationMs??0);
+    private long LocalDuration=>opening?Current?.DurationMs??0:engine.Duration>0?engine.Duration:Current?.DurationMs??0;
+    public long VideoDuration=>video?.Duration??0;
+    // The WebView initially has no duration. Retain the local timeline until
+    // YouTube supplies a real duration instead of collapsing the slider to 1ms.
+    public long Duration=>VideoDuration>0?VideoDuration:Math.Max(LocalDuration,video?.Position??0);
+    private sealed record VolumeSettings(int Level,bool Muted);
+    public int Volume {get;private set;}=100;
+    public bool Muted {get;private set;}
     public bool Shuffled=>shuffled;
     public int RepeatMode=>repeat;
     public string Title=>title??"Queue";
@@ -56,6 +63,9 @@ internal sealed class PlaybackController : IDisposable
     {
         Preference=state.Read<string>("video-kind.json")??"";
         this.state=state;this.dispatcher=dispatcher;engine=new();
+        var volume=state.Read<VolumeSettings>("volume.json");
+        if(volume is not null){Volume=Math.Clamp(volume.Level,0,100);Muted=volume.Muted;}
+        engine.SetVolume(Volume,Muted);
         engine.Ended+=()=>dispatcher.TryEnqueue(async()=>{if(video is null)await Next(false);});
         engine.Failed+=message=>dispatcher.TryEnqueue(()=>{if(disposed)return;desiredPlay=false;Error?.Invoke(message);Changed?.Invoke();});
         engine.SystemCommand+=button=>dispatcher.TryEnqueue(async()=>await HandleSystem(button));
@@ -187,11 +197,11 @@ internal sealed class PlaybackController : IDisposable
 
     public Task ChooseVideo(string kind,string? id=null)=>Run(()=>
     {
-        if(id is null)
-        {
-            Preference=kind;
-            state.Write("video-kind.json",kind);
-        }
+        // An explicit choice carries its kind to subsequent tracks; the
+        // exact video ID applies only to this track, never to another one.
+        Preference=kind;
+        state.Write("video-kind.json",kind);
+        if(video is not null&&ActiveLink?.Id==id){Changed?.Invoke();return Task.CompletedTask;}
         VideoMode=true;
         var ms=Position;
         if(Current!=null)
@@ -259,8 +269,20 @@ internal sealed class PlaybackController : IDisposable
             Changed?.Invoke();
         };
         engine.ReportPlayback(desiredPlay);
+        source.SetVolume(Volume,Muted);
         source.Start(ms,desiredPlay);
         return true;
+    }
+
+    public void SetVolume(int level,bool muted)
+    {
+        level=Math.Clamp(level,0,100);
+        if(Volume==level&&Muted==muted)return;
+        Volume=level;Muted=muted;
+        engine.SetVolume(level,muted);
+        video?.SetVolume(level,muted);
+        try{state.Write("volume.json",new VolumeSettings(level,muted));}
+        catch(Exception ex){Error?.Invoke("Could not save volume: "+ex.Message);}
     }
 
     public Task Toggle()=>SetPlaying(!desiredPlay);

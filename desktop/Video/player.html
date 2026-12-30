@@ -23,6 +23,13 @@ function apply() {
     position = null;
 }
 bridge.addEventListener("message", ({data}) => {
+    if (data.volume != null) {
+        if (ready) {
+            player.setVolume(data.volume);
+            if (data.muted) player.mute(); else player.unMute();
+        }
+        return;
+    }
     wanted = data.play;
     revision = data.revision;
     if (data.ms != null) position = data.ms / 1000;

@@ -17,6 +17,7 @@ internal interface IVideoSource : IDisposable
     void Start(long position, bool play);
     void SetPlaying(bool play);
     void Seek(long position);
+    void SetVolume(int level,bool muted);
 }
 
 // Each view owns one track. Closing it invalidates pending navigation and callbacks.
@@ -27,6 +28,10 @@ internal sealed class YouTubeSource(Grid panel, string profile, string id) : IVi
     WebView2? view;
     bool ready, wanted, finished;
     int revision;
+    int volume=100;
+    bool muted;
+    long? pendingPosition;
+    long seekDeadline=long.MaxValue;
     readonly CancellationTokenSource lifetime = new();
     public long Position { get; private set; }
     public long Duration { get; private set; }
@@ -55,6 +60,7 @@ internal sealed class YouTubeSource(Grid panel, string profile, string id) : IVi
     public async void Start(long position, bool play)
     {
         Position = position;
+        pendingPosition=position;
         wanted = play;
         try
         {
@@ -105,7 +111,7 @@ internal sealed class YouTubeSource(Grid panel, string profile, string id) : IVi
         if (msg.TryGetProperty("revision",out var rev) && rev.GetInt32() != revision) return;
         switch (evt.GetString())
         {
-            case "ready": ready = true; Send(Position); break;
+            case "ready": ready = true; SendVolume(); Send(Position); break;
             case "error": Fail(msg.TryGetProperty("code", out var code) ? $"YouTube error {code}" : "Cannot reach YouTube"); break;
             case "ended":
                 Playing = wanted = false;
@@ -114,14 +120,26 @@ internal sealed class YouTubeSource(Grid panel, string profile, string id) : IVi
             case "blocked": SetState(false); break;
             case "time":
                 var state = msg.GetProperty("state").GetInt32();
-                Duration = (long)(msg.GetProperty("duration").GetDouble()*1000);
-                if (state is 1 or 2)
-                {
-                    Position = (long)(msg.GetProperty("time").GetDouble()*1000);
-                    SetState(state == 1);
-                }
+                ApplyTimeSample(state,(long)(msg.GetProperty("time").GetDouble()*1000),
+                    (long)(msg.GetProperty("duration").GetDouble()*1000));
                 break;
         }
+    }
+
+    internal void ApplyTimeSample(int state,long position,long duration)
+    {
+        // Opening and buffering can briefly report zero duration or a stale
+        // pre-seek position even with the current command revision.
+        if(duration>0)Duration=duration;
+        if(duration<=0||state is not (1 or 2))return;
+        if(pendingPosition is long target)
+        {
+            target=Math.Clamp(target,0,Duration);
+            if(Math.Abs(position-target)>1000 && Environment.TickCount64<seekDeadline)return;
+            pendingPosition=null;
+        }
+        Position=Math.Clamp(position,0,Duration);
+        SetState(state==1);
     }
 
     void SetState(bool playing)
@@ -135,6 +153,7 @@ internal sealed class YouTubeSource(Grid panel, string profile, string id) : IVi
     void Send(long? ms)
     {
         if (!ready || finished) return;
+        if(ms is long position){pendingPosition=position;seekDeadline=Environment.TickCount64+5000;}
         try { view!.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { revision=++revision, play=wanted, ms })); }
         catch (Exception ex) { Fail(ex.Message); }
     }
@@ -142,7 +161,15 @@ internal sealed class YouTubeSource(Grid panel, string profile, string id) : IVi
     public void Seek(long position)
     {
         Position = Math.Clamp(position,0,Duration > 0 ? Duration : long.MaxValue);
+        pendingPosition=Position;seekDeadline=long.MaxValue;
         Send(Position);
+    }
+    public void SetVolume(int level,bool isMuted){volume=Math.Clamp(level,0,100);muted=isMuted;SendVolume();}
+    void SendVolume()
+    {
+        if(!ready||finished)return;
+        try{view!.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { volume, muted }));}
+        catch(Exception ex){Fail(ex.Message);}
     }
     public void Dispose()
     {

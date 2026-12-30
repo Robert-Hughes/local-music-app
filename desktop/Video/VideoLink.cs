@@ -49,34 +49,31 @@ internal sealed partial class MainWindow
     private Button videoOptions=null!;
     private Button BuildVideoOptions()
     {
-        videoOptions=Icon("\uE70D","Choose video or preferred kind");
+        videoOptions=Icon("\uE70D","Choose video for this track");
         videoOptions.Width=30;
         var menu=new MenuFlyout();
         videoOptions.Flyout=menu;
-        menu.Opening+=(_,_)=>{
-            menu.Items.Clear();
-            var links=VideoLink.Read(player.Current);
-            menu.Items.Add(new MenuFlyoutItem{Text="Prefer across tracks",IsEnabled=false});
-            foreach(string kind in new[]{"","music","lyrics","visualiser"})
-            {
-                var item=new ToggleMenuFlyoutItem{Text=VideoLink.Label(kind),IsChecked=player.Preference==kind};
-                item.Click+=async(_,_)=>{nowVideoPreferred=true;await player.ChooseVideo(kind);};
-                menu.Items.Add(item);
-            }
-            if(links.Length==0)return;
-            menu.Items.Add(new MenuFlyoutSeparator());
-            menu.Items.Add(new MenuFlyoutItem{Text="This track only",IsEnabled=false});
-            foreach(var link in links)
-            {
-                var label=VideoLink.Label(link.Kind);
-                var versions=links.Where(x=>x.Kind==link.Kind).ToArray();
-                if(versions.Length>1)label+=" "+(Array.IndexOf(versions,link)+1);
-                if(link==links[0])label+=" · Default";
-                var item=new ToggleMenuFlyoutItem{Text=label,IsChecked=link==player.ActiveLink};
-                item.Click+=async(_,_)=>{nowVideoPreferred=true;await player.ChooseVideo(player.Preference,link.Id);};
-                menu.Items.Add(item);
-            }
-        };
+        menu.Opening+=(_,_)=>PopulateVideoOptions(menu);
         return videoOptions;
+    }
+
+    private void PopulateVideoOptions(MenuFlyout menu)
+    {
+        menu.Items.Clear();
+        var links=VideoLink.Read(player.Current);
+        if(links.Length==0)
+        {
+            menu.Items.Add(new MenuFlyoutItem{Text="No videos available",IsEnabled=false});
+            return;
+        }
+        foreach(var link in links)
+        {
+            var label=VideoLink.Label(link.Kind);
+            var versions=links.Where(x=>x.Kind==link.Kind).ToArray();
+            if(versions.Length>1)label+=" "+(Array.IndexOf(versions,link)+1);
+            var item=new ToggleMenuFlyoutItem{Text=label,IsChecked=link==player.ActiveLink};
+            item.Click+=async(_,_)=>{nowVideoPreferred=true;await player.ChooseVideo(link.Kind,link.Id);};
+            menu.Items.Add(item);
+        }
     }
 }

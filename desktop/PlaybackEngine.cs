@@ -80,6 +80,7 @@ internal sealed class PlaybackEngine : IDisposable
         finally { opening=null; }
     }
 
+    public void SetVolume(int level,bool muted){player.Volume=Math.Clamp(level,0,100)/100d;player.IsMuted=muted;}
     public void Play(){if(ready){player.Play();UpdateStatus(MediaPlaybackStatus.Playing);}}
     public void Pause(){player.Pause();if(ready)UpdateStatus(MediaPlaybackStatus.Paused);}
     public void Seek(long position)
