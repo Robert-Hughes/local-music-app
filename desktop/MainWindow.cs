@@ -200,7 +200,7 @@ internal sealed partial class MainWindow : Window
             CornerRadius=new CornerRadius(8),Background=Transparent,BorderThickness=new Thickness(0)};
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(playingArtButton,"Open Now Playing");
         ToolTipService.SetToolTip(playingArtButton,"Open Now Playing");
-        playingArtButton.Click+=async(_,_)=>await SetNowPlaying(true);
+        playingArtButton.Click+=async(_,_)=>await SetNowPlaying(!nowPlaying);
         playing.Children.Add(playingArtButton);
         var labels=Vertical(3);labels.MaxWidth=194;
         nowTitle=Text("Nothing playing",15,Ink,true);nowArtist=Text("Select a track",12,Muted);
@@ -224,8 +224,12 @@ internal sealed partial class MainWindow : Window
         queueButton=Button("Queue","\uE8FD");queueButton.Click+=(_,_)=>ToggleQueue();
         videoButton=Icon("\uE714","Enable YouTube music videos");
         videoButton.Click+=async(_,_)=>{nowVideoPreferred=!player.VideoMode;await player.SetVideoMode(nowVideoPreferred);};
-        var options=Horizontal(8);
-        videoControls=Horizontal(6);videoControls.Visibility=Visibility.Collapsed;videoControls.Children.Add(videoButton);videoControls.Children.Add(BuildVideoOptions());options.Children.Add(videoControls);options.Children.Add(queueButton);Add(grid,options,0,2);
+        // Reserve the video controls' footprint even when hidden, so opening
+        // Now Playing does not move the transport, seek bar, or queue button.
+        var options=new Grid{ColumnSpacing=8,VerticalAlignment=VerticalAlignment.Center};
+        options.ColumnDefinitions.Add(new(){Width=new GridLength(78)});options.ColumnDefinitions.Add(AutoCol());
+        videoControls=Horizontal(6);videoControls.Visibility=Visibility.Collapsed;videoControls.Children.Add(videoButton);videoControls.Children.Add(BuildVideoOptions());
+        Add(options,videoControls);Add(options,queueButton,0,1);Add(grid,options,0,2);
         return grid;
     }
 

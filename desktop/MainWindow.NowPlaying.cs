@@ -69,12 +69,12 @@ internal sealed partial class MainWindow
             nowPlaying=open;
             librarySidebar.Visibility=libraryMain.Visibility=open?Visibility.Collapsed:Visibility.Visible;
             nowPlayingView.Visibility=open?Visibility.Visible:Visibility.Collapsed;
-            playingArtButton.Visibility=open?Visibility.Collapsed:Visibility.Visible;
-            nowPlayingToggle.Width=open?64:30;
             if(nowPlayingToggle.Content is StackPanel p&&p.Children[0] is FontIcon chevron)chevron.Glyph=open?"\uE70D":"\uE70E";
             var hint=open?"Return to library":"Open Now Playing";
             ToolTipService.SetToolTip(nowPlayingToggle,hint);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(nowPlayingToggle,hint);
+            ToolTipService.SetToolTip(playingArtButton,hint);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(playingArtButton,hint);
             videoControls.Visibility=open?Visibility.Visible:Visibility.Collapsed;
             LayoutBody();LayoutVideo();
             if(open)

@@ -182,12 +182,24 @@ internal sealed partial class MainWindow
                 VideoLink.Prioritise(links,"visualiser")[0].Kind=="music"&&
                 VideoLink.Prioritise(links,"lyrics",links[0].Id)[0].Kind=="music");
             Check("library view starts with video controls hidden",!nowPlaying&&videoControls.Visibility==Microsoft.UI.Xaml.Visibility.Collapsed);
+            rootGrid.UpdateLayout();
+            var stableControls=new Microsoft.UI.Xaml.FrameworkElement[]{nowPlayingToggle,playingArtButton,nowTitle,playbackButton,timeline,queueButton};
+            (double X,double Y,double Width,double Height) Bounds(Microsoft.UI.Xaml.FrameworkElement element)
+            {
+                var p=element.TransformToVisual(rootGrid).TransformPoint(new Windows.Foundation.Point(0,0));
+                return (p.X,p.Y,element.ActualWidth,element.ActualHeight);
+            }
+            var libraryBounds=stableControls.Select(Bounds).ToArray();
+            bool StableBar()=>stableControls.Select(Bounds).Zip(libraryBounds).All(pair=>
+                Math.Abs(pair.First.X-pair.Second.X)<1&&Math.Abs(pair.First.Y-pair.Second.Y)<1&&
+                Math.Abs(pair.First.Width-pair.Second.Width)<1&&Math.Abs(pair.First.Height-pair.Second.Height)<1);
             var openingPosition=player.Position;
             await SetNowPlaying(true,false);
             Check("Now Playing opens without changing playback",nowPlaying&&
                 libraryMain.Visibility==Microsoft.UI.Xaml.Visibility.Collapsed&&videoControls.Visibility==Microsoft.UI.Xaml.Visibility.Visible&&
-                playingArtButton.Visibility==Microsoft.UI.Xaml.Visibility.Collapsed&&!player.IsPlaying&&Math.Abs(player.Position-openingPosition)<500);
+                playingArtButton.Visibility==Microsoft.UI.Xaml.Visibility.Visible&&!player.IsPlaying&&Math.Abs(player.Position-openingPosition)<500);
             await Task.Delay(350);
+            Check("Now Playing keeps artwork and transport positions fixed",StableBar());
             Check("Now Playing artwork fits the content area",largeArt.ActualWidth>=200&&
                 Math.Abs(largeArt.ActualWidth-largeArt.ActualHeight)<1&&
                 Math.Abs(videoPanel.Width/videoPanel.Height-16d/9)<0.01);
@@ -280,6 +292,8 @@ internal sealed partial class MainWindow
             Check("Now Playing returns to same library and local audio",!nowPlaying&&
                 libraryMain.Visibility==Microsoft.UI.Xaml.Visibility.Visible&&videoControls.Visibility==Microsoft.UI.Xaml.Visibility.Collapsed&&
                 playingArtButton.Visibility==Microsoft.UI.Xaml.Visibility.Visible&&!player.IsPlaying&&!player.VideoMode);
+            rootGrid.UpdateLayout();
+            Check("Returning to library keeps transport positions fixed",StableBar());
             var departure=player.Position;
             Check("seek",Math.Abs(departure-1700)<400,departure);
             await player.Next();
