@@ -124,15 +124,16 @@ internal sealed class PlaybackEngine : IDisposable
         }
         catch {}
     }
-    public void UpdateSystemTimeline()
+    public void ReportPlayback(bool playing) => UpdateStatus(playing ? MediaPlaybackStatus.Playing : MediaPlaybackStatus.Paused);
+    public void UpdateSystemTimeline(long position,long length)
     {
         if(smtc is null || !ready)return;
         try
         {
-            var duration=TimeSpan.FromMilliseconds(Duration);
+            var duration=TimeSpan.FromMilliseconds(length);
             smtc.UpdateTimelineProperties(new SystemMediaTransportControlsTimelineProperties
             {
-                StartTime=TimeSpan.Zero,MinSeekTime=TimeSpan.Zero,Position=TimeSpan.FromMilliseconds(Position),
+                StartTime=TimeSpan.Zero,MinSeekTime=TimeSpan.Zero,Position=TimeSpan.FromMilliseconds(position),
                 MaxSeekTime=duration,EndTime=duration
             });
         }

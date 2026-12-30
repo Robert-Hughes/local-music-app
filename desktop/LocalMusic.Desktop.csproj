@@ -22,4 +22,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" /><Content Include="Assets\*.svg;Assets\*.ico" CopyToOutputDirectory="PreserveNewest" />
   <EmbeddedResource Include="../shared/control-icons/res/drawable/*.xml" LogicalName="ControlIcons.%(Filename)%(Extension)" /></ItemGroup>
+  <ItemGroup>
+    <Content Include="Video/player.html" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

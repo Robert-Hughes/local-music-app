@@ -10,6 +10,13 @@ internal sealed class PlaybackController : IDisposable
 {
     private readonly PlaybackEngine engine;
     private readonly AppState state;
+    private IVideoSource? video;
+    public string Preference {get;private set;}="";
+    public VideoLink? ActiveLink {get;private set;}
+    private Queue<VideoLink> remaining=new();
+    public Func<string,IVideoSource?>? CreateVideo { get; set; }
+    public bool VideoMode { get; private set; }
+    public bool ShowingVideo => video != null;
     private readonly DispatcherQueue dispatcher;
     private readonly SemaphoreSlim serial=new(1,1);
     private JsonElement? undo;
@@ -34,11 +41,11 @@ internal sealed class PlaybackController : IDisposable
     public int[] Order=>order;
     public int Index=>index;
     public Track? Current=>index>=0&&index<queue.Length?queue[index]:null;
-    public bool IsPlaying=>engine.Playing;
+    public bool IsPlaying=>video?.Playing??engine.Playing;
     // Display the action the user can take, not the decoder's transient state during a track change.
     public bool WantsPlayback=>index>=0&&desiredPlay;
-    public long Position=>opening?restoredPosition:engine.Position;
-    public long Duration=>opening?Current?.DurationMs??0:engine.Duration>0?engine.Duration:Current?.DurationMs??0;
+    public long Position=>opening?restoredPosition:video?.Position??engine.Position;
+    public long Duration=>video?.Duration??(opening?Current?.DurationMs??0:engine.Duration>0?engine.Duration:Current?.DurationMs??0);
     public bool Shuffled=>shuffled;
     public int RepeatMode=>repeat;
     public string Title=>title??"Queue";
@@ -47,8 +54,9 @@ internal sealed class PlaybackController : IDisposable
 
     public PlaybackController(AppState state,DispatcherQueue dispatcher)
     {
+        Preference=state.Read<string>("video-kind.json")??"";
         this.state=state;this.dispatcher=dispatcher;engine=new();
-        engine.Ended+=()=>dispatcher.TryEnqueue(async()=>await Next(false));
+        engine.Ended+=()=>dispatcher.TryEnqueue(async()=>{if(video is null)await Next(false);});
         engine.Failed+=message=>dispatcher.TryEnqueue(()=>{if(disposed)return;desiredPlay=false;Error?.Invoke(message);Changed?.Invoke();});
         engine.SystemCommand+=button=>dispatcher.TryEnqueue(async()=>await HandleSystem(button));
     }
@@ -68,7 +76,7 @@ internal sealed class PlaybackController : IDisposable
     {
         if(changeRoot&&root is not null&&root!=libraryRoot)
         {
-            Save();engine.Clear();queue=[];order=[];index=-1;title=null;undo=null;
+            Save();CloseVideo();engine.Clear();queue=[];order=[];index=-1;title=null;undo=null;
             shuffled=false;repeat=0;desiredPlay=false;checkpointable=false;
         }
         root=libraryRoot;library=snapshot.Tracks;
@@ -119,7 +127,7 @@ internal sealed class PlaybackController : IDisposable
         var next=NativeCore.Call<int?>("traverse",new{order,current=index,direction=1,repeatMode=repeat,manual});
         if(next is null)
         {
-            if(!manual){undo=null;engine.Pause();desiredPlay=false;checkpointable=true;Save();}
+            if(!manual){undo=null;PlaySource(false);desiredPlay=false;checkpointable=true;Save();}
             Changed?.Invoke();return;
         }
         if(manual&&next.Value!=index)UndoEvent(new{action="next",from=index,to=next.Value,positionMs=Position});
@@ -138,7 +146,7 @@ internal sealed class PlaybackController : IDisposable
         var undoPosition=UndoEvent(new{action="previous",current=index,previous=p.Index,navigates=p.Navigates});
         checkpointable=true;
         if(p.Navigates)await Load(p.Index,undoPosition??p.PositionMs,desiredPlay);
-        else engine.Seek(p.PositionMs);
+        else SeekSource(p.PositionMs);
         Save();Changed?.Invoke();
     });
 
@@ -151,14 +159,114 @@ internal sealed class PlaybackController : IDisposable
     public Task SetPlaying(bool play)=>Run(async()=>
     {
         if(index<0)return;
-        if(play)engine.Play();else engine.Pause();
+        PlaySource(play);
         desiredPlay=play;checkpointable=true;Save();Changed?.Invoke();
         await Task.CompletedTask;
     });
+    private void PlaySource(bool play)
+    {
+        if(video is null){if(play)engine.Play();else engine.Pause();}
+        else { video.SetPlaying(play);engine.ReportPlayback(play); }
+    }
+
+    private void SeekSource(long ms)
+    {
+        if(video is null)engine.Seek(ms);
+        else video.Seek(ms);
+    }
+
+    public Task SetVideoMode(bool enabled)=>Run(()=>
+    {
+        if(VideoMode==enabled)return Task.CompletedTask;
+        VideoMode=enabled;
+        if(enabled)TryVideo(Position);
+        else ResumeLocal();
+        Changed?.Invoke();
+        return Task.CompletedTask;
+    });
+
+    public Task ChooseVideo(string kind,string? id=null)=>Run(()=>
+    {
+        if(id is null)
+        {
+            Preference=kind;
+            state.Write("video-kind.json",kind);
+        }
+        VideoMode=true;
+        var ms=Position;
+        if(Current!=null)
+        {
+            bool wasVideo=video!=null;
+            CloseVideo();
+            if(!TryVideo(ms,id)&&wasVideo){engine.Seek(ms);PlaySource(desiredPlay);}
+        }
+        Changed?.Invoke();
+        return Task.CompletedTask;
+    });
+
+    private void CloseVideo()
+    {
+        var previous=video;
+        video=null;ActiveLink=null;
+        previous?.Dispose();
+    }
+
+    private void ResumeLocal()
+    {
+        if(video is null)return;
+        long ms=video.Position;
+        CloseVideo();
+        engine.Seek(ms);
+        PlaySource(desiredPlay);
+        engine.UpdateSystemTimeline(Position,Duration);
+    }
+
+    private bool TryVideo(long ms,string? id=null)
+    {
+        remaining=new(VideoLink.Prioritise(VideoLink.Read(Current),Preference,id));
+        return StartNextLink(ms);
+    }
+
+    private bool StartNextLink(long ms)
+    {
+        if(!VideoMode || !remaining.TryDequeue(out var link) || CreateVideo?.Invoke(link.Id) is not {} source)return false;
+        ActiveLink=link;
+        engine.Pause();
+        video=source;
+        source.Failed+=message=>dispatcher.TryEnqueue(async()=>await Run(()=>
+        {
+            if(video==source)
+            {
+                if(remaining.Count>0)
+                {
+                    var saved=source.Position;
+                    CloseVideo();
+                    if(StartNextLink(saved)){Changed?.Invoke();return Task.CompletedTask;}
+                    engine.Seek(saved);PlaySource(desiredPlay);
+                }
+                else ResumeLocal();
+                Error?.Invoke($"Video unavailable ({message}). Using local audio.");
+                Changed?.Invoke();
+            }
+            return Task.CompletedTask;
+        }));
+        source.Ended+=()=>dispatcher.TryEnqueue(async()=>{if(video==source)await Next(false);});
+        source.PlaybackChanged+=playing=>
+        {
+            if(video!=source)return;
+            desiredPlay=playing;
+            engine.ReportPlayback(playing);
+            Changed?.Invoke();
+        };
+        engine.ReportPlayback(desiredPlay);
+        source.Start(ms,desiredPlay);
+        return true;
+    }
+
     public Task Toggle()=>SetPlaying(!desiredPlay);
     public Task Seek(long position)=>Run(async()=>
     {
-        if(index>=0){engine.Seek(position);checkpointable=true;Save();Changed?.Invoke();}
+        if(index>=0){SeekSource(position);checkpointable=true;Save();Changed?.Invoke();}
         await Task.CompletedTask;
     });
     public Task ToggleShuffle()=>Run(async()=>
@@ -186,8 +294,14 @@ internal sealed class PlaybackController : IDisposable
     private async Task Load(int next,long position,bool play)
     {
         if(next<0||next>=queue.Length)return;
+        CloseVideo();
         index=next;opening=true;restoredPosition=position;desiredPlay=play;Changed?.Invoke();
-        try {await engine.OpenAsync(queue[index],position,play);}
+        try
+        {
+            // Keep the local decoder paused and ready for immediate fallback.
+            await engine.OpenAsync(queue[index],position,play&&!VideoMode);
+            if(!disposed && VideoMode && !TryVideo(position) && play)engine.Play();
+        }
         catch{desiredPlay=false;checkpointable=false;throw;}
         finally{opening=false;Changed?.Invoke();}
     }
@@ -224,12 +338,12 @@ internal sealed class PlaybackController : IDisposable
 
     public void Tick()
     {
-        if(DateTime.UtcNow>=nextSave){if(desiredPlay)Save();nextSave=DateTime.UtcNow.AddSeconds(10);engine.UpdateSystemTimeline();}
+        if(DateTime.UtcNow>=nextSave){if(desiredPlay)Save();nextSave=DateTime.UtcNow.AddSeconds(10);engine.UpdateSystemTimeline(Position,Duration);}
     }
 
     public void Dispose()
     {
         if(disposed)return;
-        Save();disposed=true;engine.Dispose();
+        Save();disposed=true;CloseVideo();engine.Dispose();
     }
 }

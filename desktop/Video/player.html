@@ -1,0 +1,55 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<style>html,body,#player{margin:0;width:100%;height:100%;background:black;border:0;display:block;overflow:hidden}</style>
+<div id="player"></div>
+<script>
+const bridge = window.chrome.webview;
+const send = (event, detail = {}) => bridge.postMessage({event, ...detail});
+let player, ready = false, wanted, position, revision = 0, cued = false;
+function apply() {
+    if (!ready) return;
+    if (!cued) {
+        cued = true;
+        const videoId = location.hash.slice(1);
+        const request = { videoId, startSeconds: position };
+        if (wanted) player.loadVideoById(request);
+        else player.cueVideoById(request);
+    } else {
+        if (position != null) player.seekTo(position, true);
+        if (wanted) player.playVideo();
+        else player.pauseVideo();
+    }
+    position = null;
+}
+bridge.addEventListener("message", ({data}) => {
+    wanted = data.play;
+    revision = data.revision;
+    if (data.ms != null) position = data.ms / 1000;
+    apply();
+});
+function sample() {
+    const state = player.getPlayerState();
+    send("time", {revision, state, duration:player.getDuration() || 0,
+        time:player.getCurrentTime() || 0});
+}
+function onYouTubeIframeAPIReady() {
+    player = new YT.Player("player", {
+        playerVars:{controls:0, fs:0, playsinline:1, origin:location.origin, rel:0},
+        events:{
+            onReady() {
+                ready = true;
+                send("ready");
+                setInterval(sample, 250);
+            },
+            onStateChange({data}) {
+                if (data === YT.PlayerState.ENDED) send("ended", {revision});
+                else if (ready) sample();
+            },
+            onError:({data}) => send("error",{code:data}),
+            onAutoplayBlocked:() => send("blocked",{revision})
+        }
+    });
+}
+</script>
+<script src="https://www.youtube.com/iframe_api" onerror="send('error')"></script>

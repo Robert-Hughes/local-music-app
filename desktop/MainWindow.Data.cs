@@ -342,6 +342,16 @@ internal sealed partial class MainWindow
         UpdateTransport();
         shuffleButton.SetMode(player.Shuffled?1:0);
         repeatButton.SetMode(player.RepeatMode);
+        StyleButton(videoButton,player.VideoMode);
+        videoButton.Background=player.VideoMode?Blue:Surface;
+        if(videoButton.Content is StackPanel icons && icons.Children[0] is FontIcon camera)camera.Foreground=player.VideoMode?White:Ink;
+        string hint=player.VideoMode?(player.ShowingVideo?"Return to local audio":"Video mode on · using local audio")
+            :"Enable YouTube music videos";
+        if(player.ActiveLink is {} active)hint=VideoLink.Label(active.Kind)+" · "+hint;
+        ToolTipService.SetToolTip(videoButton,hint);
+        ToolTipService.SetToolTip(videoOptions,"Video preference · "+VideoLink.Label(player.Preference));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(videoButton,hint);
+        if(player.Busy){pendingSeek=null;seekTimer.Stop();}
         UpdateQueue();UpdateTime();
         if(lastTrackUri!=track?.Uri)
         {

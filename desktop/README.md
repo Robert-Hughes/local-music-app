@@ -1,6 +1,6 @@
 # Local Music for Windows
 
-Native Windows companion to the Android player. C# and WinUI 3 provide the Windows UI and the platform playback adapter; the shared Rust core supplies playlist interpretation, tags, searching, ordering, shuffle, traversal, previous-track undo and checkpoint resolution. A C ABI and P/Invoke connect the two in the same process: no JVM, server, IPC, webview or network service.
+Native Windows companion to the Android player. C# and WinUI 3 provide the Windows UI and the platform playback adapter; the shared Rust core supplies playlist interpretation, tags, searching, ordering, shuffle, traversal, previous-track undo and checkpoint resolution. A C ABI and P/Invoke connect the two in the same process: local audio playback requires no web view or network service.
 
 ## Build and run
 
@@ -14,13 +14,31 @@ powershell -NoProfile -ExecutionPolicy Bypass -File desktop/scripts/Build.ps1
 
 The execution policy override applies to that PowerShell process only. If the shared Rust release DLL is up to date, pass `-SkipCore`; if NuGet has already restored, pass `-NoRestore`. The script prints the executable path. Close a running copy before rebuilding in the same output directory.
 
-Open Local Music, choose a local music folder and it will scan all supported audio files and local M3U/M3U8 playlists. Refresh checks changes against a cached snapshot. Use one artwork image beside a playlist with the same filename stem, e.g. `Music.m3u8` and `Music.jpg`. Library and missing artwork use original built-in icons. A matching .mono.png is indexed by the shared core for legacy Android Auto, but Windows continues displaying the full-colour image. Music folders and files are never modified. Settings, scan cache and playback state live under the user's local app data; a test can override that with `--state-dir`.
+Open Local Music, choose a local music folder and it will scan all supported audio files and local M3U/M3U8 playlists. Refresh checks changes against a cached snapshot. Use one artwork image beside a playlist with the same filename stem, e.g. `Music.m3u8` and `Music.jpg`. Library and missing artwork use original built-in icons. A matching .mono.png is indexed by the shared core for legacy Android Auto, but Windows continues displaying the full-colour image. Music folders and files are never modified by the player. Settings, scan cache and playback state live under the user's local app data; a test can override that with `--state-dir`.
 
 Click a collection to view it, double-click a track or hit Enter to play, or use Play all / Shuffle. The queue lists actual playback order and scrolls to the current track. Standard Windows Media Player decoding (including FLAC, WAV, MP3 and AAC on supported Windows systems) is used. Native system media controls use the same controller as buttons and keyboard commands. Space toggles playback when focus isn't on an input/control. A cold restart restores the previous queue, track, playback position and modes paused, never automatically blasting audio.
 
 Transport controls read the same seven canonical monochrome vector resources as Android, via [shared/control-icons](../shared/control-icons/README.md). WinUI renders native geometry and uses its own input, focus and colour states.
 
+## Music videos on Windows
+
+Add a VIDEOS Vorbis comment to a FLAC file containing an ordered JSON array, for example:
+
+```json
+[{"kind":"music","url":"https://www.youtube.com/watch?v=JGwWNGJdvx8"},{"kind":"lyrics","url":"https://www.youtube.com/watch?v=_dK2tDK9grQ"}]
+```
+
+The arrow next to the camera lets you select Track order, Music video, Lyrics or Visualiser across tracks. Selecting a preference enables video mode and saves the preference between launches. A choice under This track only overrides it until the track changes or video mode is turned off. The player tries the chosen link first, then the remaining links in array order if embedding fails. Missing kinds leave the stored preference intact. The menu numbers videos of the same kind in tag order and marks the first entry as Default. A legacy MUSICVIDEO URL is used when there are no valid VIDEOS entries. Watch, short link, Shorts and embed URLs are supported.
+
+Refresh the library and start a fresh queue to pick up changed tags. Click the camera beside Queue to enable video for this session. Click it again to return to audio. Switching carries over elapsed seconds and the current play/pause state. Cuts of different lengths can drift or reach the end.
+
+Only tagged tracks in video mode load the official YouTube IFrame player via the Edge WebView2 runtime. The player contacts YouTube and uses a browser profile under the app state directory. Standard player controls are hidden. YouTube may still show branding, ads or prompts. The local decoder stays paused while the video supplies picture, sound and duration. The local track supplies the title, artwork and queue identity. Untagged tracks and failed embeds use local audio. Minimising or shrinking the window below 360 by 510 effective pixels switches video mode off. Restart always restores local audio paused.
+
+Keep Video/player.html beside the application in its Video subfolder when copying the build. The HTTPS host localmusic.desktop maps only that folder and matches the unpackaged app manifest identity.
+
 ## Tests
+
+For optional live video checks, set LOCAL_MUSIC_TEST_VIDEO to an embeddable, authorised YouTube video ID with at least 20 seconds of content before running the tests. The public-domain NASA Apollo 11 first-step footage (xSdHina-fTk) is a tested example. This uses the temporary fixture, mutes the WebView, and tests playback, seeking, switching and a simulated embed error. Leave the variable unset for offline tests.
 
 After building, close other Local Music instances to keep the test's media session unambiguous, then run:
 

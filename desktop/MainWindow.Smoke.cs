@@ -4,6 +4,21 @@ namespace LocalMusic.Desktop;
 
 internal sealed partial class MainWindow
 {
+    private sealed class VideoStub : IVideoSource
+    {
+        public bool Closed {get;private set;}
+        public bool Playing {get;private set;}
+        public long Position {get;private set;}
+        public long Duration=>30000;
+        public event Action? Ended {add{} remove{}}
+        public event Action<bool>? PlaybackChanged {add{} remove{}}
+        public event Action<string>? Failed;
+        public void Start(long position,bool play){Position=position;Playing=play;}
+        public void Seek(long position)=>Position=position;
+        public void SetPlaying(bool play)=>Playing=play;
+        public void Reject()=>Failed?.Invoke("embed rejected");
+        public void Dispose()=>Closed=true;
+    }
     private async Task SmokeTest(string reportPath)
     {
         var results=new List<object>();
@@ -136,6 +151,100 @@ internal sealed partial class MainWindow
             Check("pause",!player.IsPlaying&&!PauseIcon());
             await player.Seek(1700);
             await Task.Delay(350);
+            Check("YouTube URL validation",
+                YouTubeSource.VideoId("https://www.youtube.com/watch?v=AbCd_123-45&list=x")=="AbCd_123-45" &&
+                YouTubeSource.VideoId("https://youtu.be/AbCd_123-45?t=8")=="AbCd_123-45" &&
+                YouTubeSource.VideoId("https://youtube.com.invalid/watch?v=AbCd_123-45")==null &&
+                YouTubeSource.VideoId("file:///AbCd_123-45")==null);
+            var sample=player.Current! with {Tags=new Dictionary<string,List<string>>{
+                ["VIDEOS"]=["""[{"kind":"music","url":"https://youtu.be/AbCd_123-45"},null,{"kind":"live","url":"https://youtu.be/AbCd_123-46"},{"kind":"lyrics","url":"https://youtu.be/AbCd_123-47"}]"""]}};
+            var links=VideoLink.Read(sample);
+            Check("video order and invalid entry handling",links.Length==2&&links[0].Kind=="music");
+            Check("video preference and fallback",VideoLink.Prioritise(links,"lyrics")[0].Kind=="lyrics"&&
+                VideoLink.Prioritise(links,"visualiser")[0].Kind=="music"&&
+                VideoLink.Prioritise(links,"lyrics",links[0].Id)[0].Kind=="music");
+            var savedFactory=player.CreateVideo;
+            var previousItem=player.Queue[player.Index];
+            var alternatives=new List<VideoStub>();
+            try
+            {
+                player.Queue[player.Index]=sample;
+                player.CreateVideo=id=>{
+                    var stub=new VideoStub();
+                    alternatives.Add(stub);
+                    return stub;
+                };
+                await player.ChooseVideo("lyrics");
+                Check("lyrics selected first",player.ActiveLink==links[1]);
+                alternatives[0].Seek(1950);
+                alternatives[0].Reject();
+                await Task.Delay(200);
+                Check("failed video advances in order without changing preference",
+                    player.ActiveLink==links[0]&&player.Preference=="lyrics"&&alternatives.Count==2&&
+                    alternatives[0].Closed&&player.Position==1950&&!player.IsPlaying);
+                await player.ChooseVideo("lyrics",links[0].Id);
+                Check("one-track override preserves preference",player.ActiveLink==links[0]&&player.Preference=="lyrics");
+                await player.SetVideoMode(false);
+                await player.SetVideoMode(true);
+                Check("preference survives override",player.ActiveLink==links[1]);
+            }
+            finally
+            {
+                await player.SetVideoMode(false);
+                player.CreateVideo=savedFactory;
+                player.Queue[player.Index]=previousItem;
+                await player.Seek(1700);
+                await Task.Delay(300);
+            }
+            await player.ChooseVideo("lyrics");
+            Check("untagged tracks retain preference",player.Preference=="lyrics"&&!player.ShowingVideo);
+            await player.ChooseVideo("");
+            await player.SetVideoMode(true);
+            Check("untagged video mode stays local",player.VideoMode&&!player.ShowingVideo&&!player.IsPlaying);
+            await player.SetVideoMode(false);
+            if(Environment.GetEnvironmentVariable("LOCAL_MUSIC_TEST_VIDEO") is string testId)
+            {
+                var original=player.Queue[player.Index];
+                var tags=original.Tags.ToDictionary(x=>x.Key,x=>x.Value);
+                tags["MUSICVIDEO"]=["https://youtu.be/"+testId];
+                player.Queue[player.Index]=original with {Tags=tags};
+                await player.SetVideoMode(true);
+                for(int i=0;i<220&&player.ShowingVideo&&player.Duration==0;i++)await Task.Delay(100);
+                Check("YouTube cue",player.ShowingVideo&&!player.IsPlaying&&player.Duration>0,
+                    new{player.Duration,player.Position,status.Text});
+                if(player.ShowingVideo && videoPanel.Children[0] is WebView2 browser)
+                {
+                    browser.CoreWebView2.IsMuted=true;
+                    await player.SetPlaying(true);
+                    for(int i=0;i<120 && player.ShowingVideo && !player.IsPlaying;i++)await Task.Delay(100);
+                    await Task.Delay(800);
+                    var diagnostics=player.ShowingVideo?await browser.ExecuteScriptAsync(
+                        "[player.getPlayerState(),player.getCurrentTime(),document.visibilityState,wanted]"):"closed";
+                    Check("video plays",player.IsPlaying&&player.Position>1700,new{player.Position,player.Duration,status.Text,diagnostics});
+                    await player.Seek(12500);
+                    await Task.Delay(1800);
+                    await player.SetPlaying(false);
+                    await Task.Delay(500);
+                    Check("video seek and pause",player.ShowingVideo&&!player.IsPlaying&&Math.Abs(player.Position-14000)<3500,
+                        new{player.Position,player.Duration,status.Text});
+                    await player.Seek(1700);
+                    await Task.Delay(800);
+                }
+                await player.SetVideoMode(false);
+                await Task.Delay(300);
+                Check("video timestamp return",!player.IsPlaying&&Math.Abs(player.Position-1700)<500,player.Position);
+                await player.SetVideoMode(true);
+                for(int i=0;i<150&&player.ShowingVideo&&player.Duration==0;i++)await Task.Delay(100);
+                if(player.ShowingVideo && videoPanel.Children[0] is WebView2 retry)
+                {
+                    await retry.ExecuteScriptAsync("setTimeout(()=>send('error',{code:101}),100)");
+                    await Task.Delay(700);
+                }
+                Check("video embed error returns to paused audio",player.VideoMode&&!player.ShowingVideo&&
+                    !player.IsPlaying&&Math.Abs(player.Position-1700)<500&&status.Text.Contains("101"),status.Text);
+                await player.SetVideoMode(false);
+                player.Queue[player.Index]=original;
+            }
             var departure=player.Position;
             Check("seek",Math.Abs(departure-1700)<400,departure);
             await player.Next();

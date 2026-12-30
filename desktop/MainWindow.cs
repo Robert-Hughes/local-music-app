@@ -52,6 +52,19 @@ internal sealed partial class MainWindow : Window
     private ListView trackList=null!,queueList=null!;
     private Image collectionArt=null!,playingArt=null!;
     private Button folderButton=null!,refreshButton=null!,playCollection=null!,shuffleCollection=null!;
+    private readonly Grid videoPanel=new(){Visibility=Visibility.Collapsed,Height=320,
+        Background=new SolidColorBrush(Microsoft.UI.Colors.Black)};
+    private Button videoButton=null!;
+    private bool CanShowVideo()=>rootGrid.ActualWidth>=360 && rootGrid.ActualHeight>=510 &&
+        (AppWindow.Presenter as OverlappedPresenter)?.State!=OverlappedPresenterState.Minimized;
+
+    private void LayoutVideo()
+    {
+        videoPanel.Height=Math.Max(202,Math.Min(rootGrid.ActualHeight*.44,rootGrid.ActualWidth*9/16));
+        videoOptions.IsEnabled=videoButton.IsEnabled=CanShowVideo();
+        if(!videoButton.IsEnabled && player.VideoMode)_=player.SetVideoMode(false);
+    }
+
     private Button playbackButton=null!,queueButton=null!;
     private TransportToggle shuffleButton=null!,repeatButton=null!;
     private Slider timeline=null!;
@@ -65,6 +78,9 @@ internal sealed partial class MainWindow : Window
         player=new(state,dispatch);player.Changed+=PlayerChanged;player.Error+=SetStatus;
         Title="Local Music";
         Content=Build();
+        player.CreateVideo=id=>CanShowVideo()
+            ? new YouTubeSource(videoPanel,state.DirectoryPath,id) : null;
+        AppWindow.Changed+=(_,args)=>{if(!closed && (args.DidPresenterChange||args.DidSizeChange||args.DidVisibilityChange))LayoutVideo();};
         try
         {
             AppWindow.Resize(new SizeInt32(1280,860));
@@ -73,7 +89,7 @@ internal sealed partial class MainWindow : Window
         }
         catch {}
         ticker=dispatch.CreateTimer();ticker.Interval=TimeSpan.FromMilliseconds(250);
-        ticker.Tick+=(_,_)=>{player.Tick();UpdateTime();};ticker.Start();
+        ticker.Tick+=(_,_)=>{if(player.VideoMode&&!CanShowVideo())LayoutVideo();player.Tick();UpdateTime();};ticker.Start();
         searchTimer=dispatch.CreateTimer();searchTimer.Interval=TimeSpan.FromMilliseconds(180);searchTimer.IsRepeating=false;
         searchTimer.Tick+=(_,_)=>RefreshTracks();
         seekTimer=dispatch.CreateTimer();seekTimer.Interval=TimeSpan.FromMilliseconds(180);seekTimer.IsRepeating=false;
@@ -85,15 +101,17 @@ internal sealed partial class MainWindow : Window
     private UIElement Build()
     {
         rootGrid=new Grid{Background=Paper,RequestedTheme=ElementTheme.Light,UseLayoutRounding=true};
+        rootGrid.RowDefinitions.Add(AutoRow());
         rootGrid.RowDefinitions.Add(StarRow());rootGrid.RowDefinitions.Add(AutoRow());
         body=new Grid();
         body.ColumnDefinitions.Add(new(){Width=new GridLength(222)});body.ColumnDefinitions.Add(StarCol());
         queueColumn=new(){Width=new GridLength(300)};body.ColumnDefinitions.Add(queueColumn);
         Add(body,BuildSidebar()); Add(body,BuildMain(),0,1); Add(body,BuildQueue(),0,2);
-        Add(rootGrid,body);Add(rootGrid,BuildPlayer(),1);
+        Add(rootGrid,videoPanel);Add(rootGrid,body,1);Add(rootGrid,BuildPlayer(),2);
         rootGrid.KeyDown+=RootKeyDown;
         rootGrid.SizeChanged+=(_,e)=>
         {
+            LayoutVideo();
             body.ColumnDefinitions[0].Width=new GridLength(e.NewSize.Width<950?184:222);
             queueColumn.Width=queueVisible&&e.NewSize.Width>=1040?new GridLength(300):new GridLength(0);
         };
@@ -209,7 +227,11 @@ internal sealed partial class MainWindow : Window
             Foreground=Blue,IsThumbToolTipEnabled=false};
         timeline.ValueChanged+=(_,args)=>{if(!updatingSlider&&player.Current is not null){pendingSeek=(long)args.NewValue;seekTimer.Stop();seekTimer.Start();}};
         Add(seekGrid,timeline,0,1);Add(seekGrid,duration,0,2);center.Children.Add(seekGrid);Add(grid,center,0,1);
-        queueButton=Button("Queue","\uE8FD");queueButton.Click+=(_,_)=>ToggleQueue();Add(grid,queueButton,0,2);
+        queueButton=Button("Queue","\uE8FD");queueButton.Click+=(_,_)=>ToggleQueue();
+        videoButton=Icon("\uE714","Enable YouTube music videos");
+        videoButton.Click+=async(_,_)=>await player.SetVideoMode(!player.VideoMode);
+        var options=Horizontal(8);
+        options.Children.Add(videoButton);options.Children.Add(BuildVideoOptions());options.Children.Add(queueButton);Add(grid,options,0,2);
         return grid;
     }
 
