@@ -46,10 +46,10 @@ internal sealed record VideoLink(string Kind,string Id)
 
 internal sealed partial class MainWindow
 {
-    private Button videoOptions=null!;
+    private StatefulTransportButton videoOptions=null!;
     private Button BuildVideoOptions()
     {
-        videoOptions=Icon("\uE70D","Choose video for this track");
+        videoOptions=new StatefulTransportButton("\uE70D","Choose video for this track");
         videoOptions.Width=30;
         var menu=new MenuFlyout();
         videoOptions.Flyout=menu;

@@ -219,6 +219,24 @@ internal sealed partial class MainWindow
                 probe.ApplyTimeSample(1,5400,0);
                 Check("video accepts confirmed seek and ignores zero-duration sample",probe.Position==5200&&probe.Duration==30000);
             }
+            foreach(var half in new[]{videoButton,videoOptions})
+            {
+                bool ColorIs(Microsoft.UI.Xaml.Media.SolidColorBrush brush)=>
+                    half.Background is Microsoft.UI.Xaml.Media.SolidColorBrush actual&&actual.Color==brush.Color;
+                half.SetSelected(false);half.SetInteraction(true,false);
+                bool offOver=ColorIs(StatefulTransportButton.StateBackground(false,true,false));
+                half.SetInteraction(true,true);
+                half.SetSelected(true);
+                bool halfOnDown=ColorIs(StatefulTransportButton.StateBackground(true,true,true));
+                half.SetInteraction(true,false);
+                bool onOver=ColorIs(StatefulTransportButton.StateBackground(true,true,false))&&half.Foreground==Theme.White;
+                half.SetInteraction(false,false);
+                bool onRest=ColorIs(Theme.Blue);
+                half.SetInteraction(true,true);half.SetSelected(false);half.SetInteraction(true,false);
+                bool offRest=ColorIs(StatefulTransportButton.StateBackground(false,true,false))&&half.Foreground==Theme.Ink;
+                half.SetInteraction(false,false);
+                Check("video split half preserves palette through click and release",offOver&&halfOnDown&&onOver&&onRest&&offRest&&ColorIs(Theme.Surface));
+            }
             var savedFactory=player.CreateVideo;
             var previousItem=player.Queue[player.Index];
             var alternatives=new List<VideoStub>();

@@ -13,7 +13,8 @@ internal sealed partial class MainWindow
     private Grid nowPlayingView=null!,nowMediaHost=null!;
     private Image largeArt=null!;
     private TextBlock nowPlayingStatus=null!,nowMediaLabel=null!;
-    private Button nowPlayingToggle=null!,playingArtButton=null!,videoButton=null!;
+    private Button nowPlayingToggle=null!,playingArtButton=null!;
+    private StatefulTransportButton videoButton=null!;
     private StackPanel videoControls=null!;
     private CancellationTokenSource? largeArtCancel;
     private string? largeArtUri;

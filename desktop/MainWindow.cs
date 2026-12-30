@@ -223,7 +223,7 @@ internal sealed partial class MainWindow : Window
         timeline.ValueChanged+=(_,args)=>{if(!updatingSlider&&player.Current is not null){pendingSeek=(long)args.NewValue;seekTimer.Stop();seekTimer.Start();}};
         Add(seekGrid,timeline,0,1);Add(seekGrid,duration,0,2);center.Children.Add(seekGrid);Add(grid,center,0,1);
         queueButton=Button("Queue","\uE8FD");queueButton.Click+=(_,_)=>ToggleQueue();
-        videoButton=Icon("\uE714","Enable YouTube music videos");
+        videoButton=new StatefulTransportButton("\uE714","Enable YouTube music videos");
         videoButton.Click+=async(_,_)=>{nowVideoPreferred=!player.VideoMode;await player.SetVideoMode(nowVideoPreferred);};
         // Reserve the video controls' footprint even when hidden, so opening
         // Now Playing does not move the transport, seek bar, or queue button.

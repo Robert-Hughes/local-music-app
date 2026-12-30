@@ -359,12 +359,8 @@ internal sealed partial class MainWindow
         UpdateNowPlayingVisual();
         shuffleButton.SetMode(player.Shuffled?1:0);
         repeatButton.SetMode(player.RepeatMode);
-        StyleButton(videoButton,player.VideoMode);
-        StyleButton(videoOptions,player.VideoMode);
-        videoOptions.Background=player.VideoMode?Blue:Surface;
-        if(videoOptions.Content is StackPanel optionsIcons && optionsIcons.Children[0] is FontIcon down)down.Foreground=player.VideoMode?White:Ink;
-        videoButton.Background=player.VideoMode?Blue:Surface;
-        if(videoButton.Content is StackPanel icons && icons.Children[0] is FontIcon camera)camera.Foreground=player.VideoMode?White:Ink;
+        videoButton.SetSelected(player.VideoMode);
+        videoOptions.SetSelected(player.VideoMode);
         string hint=player.VideoMode?(player.ShowingVideo?"Return to local audio":"Video mode on · using local audio")
             :"Enable YouTube music videos";
         if(player.ActiveLink is {} active)hint=VideoLink.Label(active.Kind)+" · "+hint;
