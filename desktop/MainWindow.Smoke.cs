@@ -158,6 +158,24 @@ internal sealed partial class MainWindow
                 YouTubeSource.VideoId("file:///AbCd_123-45")==null);
             var sample=player.Current! with {Tags=new Dictionary<string,List<string>>{
                 ["VIDEOS"]=["""[{"kind":"music","url":"https://youtu.be/AbCd_123-45"},null,{"kind":"live","url":"https://youtu.be/AbCd_123-46"},{"kind":"lyrics","url":"https://youtu.be/AbCd_123-47"}]"""]}};
+            var badgeRow=new TrackRow(sample,0,0);
+            var emptyBadgeRow=new TrackRow(sample with {Tags=new Dictionary<string,List<string>>()},0,0);
+            var invalidBadgeRow=new TrackRow(sample with {Tags=new Dictionary<string,List<string>>{
+                ["VIDEOS"]=["invalid json"]}},0,0);
+            Check("video badge reflects only valid links",badgeRow.VideoCount==2 &&
+                badgeRow.VideoBadgeVisibility==Microsoft.UI.Xaml.Visibility.Visible &&
+                emptyBadgeRow.VideoBadgeVisibility==Microsoft.UI.Xaml.Visibility.Collapsed &&
+                invalidBadgeRow.VideoBadgeVisibility==Microsoft.UI.Xaml.Visibility.Collapsed);
+            foreach(var template in new[]{RowTemplate,QueueTemplate})
+            {
+                var content=(Microsoft.UI.Xaml.FrameworkElement)((Microsoft.UI.Xaml.DataTemplate)
+                    Microsoft.UI.Xaml.Markup.XamlReader.Load(template)).LoadContent();
+                content.DataContext=badgeRow;
+                var badge=(Microsoft.UI.Xaml.FrameworkElement)content.FindName("VideoBadge");
+                Check("video badge rendered in row template",badge.Visibility==Microsoft.UI.Xaml.Visibility.Visible);
+                content.DataContext=emptyBadgeRow;
+                Check("recycled untagged row hides badge",badge.Visibility==Microsoft.UI.Xaml.Visibility.Collapsed);
+            }
             var links=VideoLink.Read(sample);
             Check("video order and invalid entry handling",links.Length==2&&links[0].Kind=="music");
             Check("video preference and fallback",VideoLink.Prioritise(links,"lyrics")[0].Kind=="lyrics"&&

@@ -219,7 +219,7 @@ internal sealed partial class MainWindow
     }
 
     private static readonly string RowTemplate="""
-<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <Grid ColumnSpacing="12" Padding="8,6" MinHeight="62">
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="38"/>
@@ -233,7 +233,15 @@ internal sealed partial class MainWindow
         <Image Source="{Binding Art}" Stretch="UniformToFill"/></Grid>
     </Border>
     <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="3">
-      <TextBlock Text="{Binding Title}" Foreground="#14151A" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+      <Grid ColumnSpacing="7">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBlock Text="{Binding Title}" Foreground="#14151A" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+        <Viewbox x:Name="VideoBadge" Grid.Column="1" Width="17" Height="15" VerticalAlignment="Center" Visibility="{Binding VideoBadgeVisibility}" ToolTipService.ToolTip="{Binding VideoTooltip}" AutomationProperties.Name="{Binding VideoTooltip}">
+          <Canvas Width="24" Height="24">
+            <Path Data="M 3,5.5 H 14 Q 16,5.5 16,7.5 V 16.5 Q 16,18.5 14,18.5 H 3 Q 1,18.5 1,16.5 V 7.5 Q 1,5.5 3,5.5 Z M 16,10 L 23,6 V 18 L 16,14" Stroke="#123ACD" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+          </Canvas>
+        </Viewbox>
+      </Grid>
       <TextBlock Text="{Binding Subtitle}" Foreground="#6D6A62" FontSize="13" TextTrimming="CharacterEllipsis"/>
     </StackPanel>
     <TextBlock Grid.Column="3" Text="{Binding Duration}" Foreground="#6D6A62" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Right"/>
@@ -241,7 +249,7 @@ internal sealed partial class MainWindow
 </DataTemplate>
 """;
     private static readonly string QueueTemplate="""
-<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <Grid ColumnSpacing="8" Padding="5,5" MinHeight="56">
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="36"/>
@@ -253,7 +261,15 @@ internal sealed partial class MainWindow
         <Image Source="{Binding Art}" Stretch="UniformToFill"/></Grid>
     </Border>
     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-      <TextBlock Text="{Binding Title}" Foreground="#14151A" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+      <Grid ColumnSpacing="7">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBlock Text="{Binding Title}" Foreground="#14151A" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+        <Viewbox x:Name="VideoBadge" Grid.Column="1" Width="17" Height="15" VerticalAlignment="Center" Visibility="{Binding VideoBadgeVisibility}" ToolTipService.ToolTip="{Binding VideoTooltip}" AutomationProperties.Name="{Binding VideoTooltip}">
+          <Canvas Width="24" Height="24">
+            <Path Data="M 3,5.5 H 14 Q 16,5.5 16,7.5 V 16.5 Q 16,18.5 14,18.5 H 3 Q 1,18.5 1,16.5 V 7.5 Q 1,5.5 3,5.5 Z M 16,10 L 23,6 V 18 L 16,14" Stroke="#123ACD" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+          </Canvas>
+        </Viewbox>
+      </Grid>
       <TextBlock Text="{Binding Subtitle}" Foreground="#6D6A62" FontSize="12" TextTrimming="CharacterEllipsis"/>
     </StackPanel>
     <TextBlock Grid.Column="2" Text="{Binding ActiveMark}" Foreground="#123ACD" FontSize="18" VerticalAlignment="Center" HorizontalAlignment="Right"/>

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Storage;
@@ -25,7 +26,14 @@ public sealed class TrackRow : INotifyPropertyChanged
     private ImageSource? art;
     public ImageSource? Art {get=>art;set{art=value;PropertyChanged?.Invoke(this,new(nameof(Art)));}}
     public bool ArtLoaded {get;set;}
-    public TrackRow(Track track,int index,int memberIndex){Track=track;Index=index;MemberIndex=memberIndex;}
+    public int VideoCount { get; }
+    public Visibility VideoBadgeVisibility => VideoCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+    public string VideoTooltip => VideoCount == 1 ? "1 video available" : $"{VideoCount} videos available";
+    public TrackRow(Track track,int index,int memberIndex)
+    {
+        Track=track;Index=index;MemberIndex=memberIndex;
+        VideoCount=VideoLink.Read(track).Length;
+    }
     public event PropertyChangedEventHandler? PropertyChanged;
 }
 
