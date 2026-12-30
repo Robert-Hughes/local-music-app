@@ -94,7 +94,7 @@ internal sealed class PlaybackController : IDisposable
         if(changeRoot&&root is not null&&root!=libraryRoot)
         {
             Save();CloseVideo();engine.Clear();queue=[];order=[];index=-1;title=null;undo=null;
-            shuffled=false;repeat=0;desiredPlay=false;checkpointable=false;
+            shuffled=false;repeat=0;desiredPlay=false;checkpointable=false;localAudioNeedsReopen=false;
         }
         root=libraryRoot;library=snapshot.Tracks;
         Changed?.Invoke();await Task.CompletedTask;
@@ -257,6 +257,7 @@ internal sealed class PlaybackController : IDisposable
                 engine.SetVolume(Volume,Muted);
                 localAudioNeedsReopen=false;
             }
+            catch{desiredPlay=false;checkpointable=false;throw;}
             finally{opening=false;}
         }
         else engine.Seek(ms);

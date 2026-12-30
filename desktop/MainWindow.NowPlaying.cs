@@ -106,7 +106,9 @@ internal sealed partial class MainWindow
         if(player.ShowingVideo)nowPlayingStatus.Text="";
     }
 
-    internal static string QualityTooltip(string? quality)=>"YouTube quality: "+(quality switch
+    internal static string QualityTooltip(string? quality)=>quality is null or "" or "auto" or "default"
+        ?"YouTube quality: Auto (resolution not yet reported)"
+        :"YouTube quality: "+(quality switch
     {
         "tiny"=>"144p",
         "small"=>"240p",
@@ -119,9 +121,8 @@ internal sealed partial class MainWindow
         "hd2880"=>"2880p",
         "hd4320"=>"4320p (8K)",
         "highres"=>"High resolution (exact size not reported)",
-        null or "" or "auto" or "default"=>"Auto (resolution not yet reported)",
         _=>$"{quality} (reported by YouTube)"
-    })+" — Auto selection";
+    })+" (Auto)";
     private async void RefreshLargeArtwork()
     {
         if(!nowPlaying)return;

@@ -99,6 +99,7 @@ internal static class HandoverProbe
         private readonly ConcurrentQueue<(double Ms,string Text)> events=new();
         private readonly ConcurrentQueue<(double Ms,string Source,uint Pid,float Peak,float Volume,bool Muted,int State)> sessions=new();
         private readonly string output;
+        private readonly object outputLock=new();
         private readonly Task worker;
         public Trace(string directory)
         {
@@ -121,16 +122,16 @@ internal static class HandoverProbe
                     var manager=(ISessionManager)sessionObj;
                     try
                     {
-                    double nextSession=0;
-                    while(!stop.IsCancellationRequested)
-                    {
-                        Marshal.ThrowExceptionForHR(meter.GetPeakValue(out var peak));
-                        var ms=clock.Elapsed.TotalMilliseconds;
-                        peaks.Enqueue((ms,peak));
-                        if(ms>=nextSession){SampleSessions(manager,ms);nextSession=ms+22;}
-                        while(peaks.TryPeek(out var old)&&old.Ms<ms-8000)peaks.TryDequeue(out _);
-                        Thread.Sleep(8);
-                    }
+                        double nextSession=0;
+                        while(!stop.IsCancellationRequested)
+                        {
+                            Marshal.ThrowExceptionForHR(meter.GetPeakValue(out var peak));
+                            var ms=clock.Elapsed.TotalMilliseconds;
+                            peaks.Enqueue((ms,peak));
+                            if(ms>=nextSession){SampleSessions(manager,ms);nextSession=ms+22;}
+                            while(peaks.TryPeek(out var old)&&old.Ms<ms-8000)peaks.TryDequeue(out _);
+                            Thread.Sleep(8);
+                        }
                     }
                     finally{Marshal.ReleaseComObject(sessionObj);}
                 }
@@ -188,11 +189,12 @@ internal static class HandoverProbe
                         events=events.Where(x=>x.Ms>=at-4000).Select(x=>new{ms=Math.Round(x.Ms-at,1),x.Text}),
                         peaks=peaks.Where(x=>x.Ms>=at-1500).Select(x=>new{ms=Math.Round(x.Ms-at,1),x.Peak}),
                         sessions=sessions.Where(x=>x.Ms>=at-1500).Select(x=>new{ms=Math.Round(x.Ms-at,1),x.Source,x.Pid,x.Peak,x.Volume,x.Muted,x.State})};
-                    File.AppendAllText(output,JsonSerializer.Serialize(snapshot)+Environment.NewLine);
+                    lock(outputLock)File.AppendAllText(output,JsonSerializer.Serialize(snapshot)+Environment.NewLine);
                 }
                 catch(OperationCanceledException){}
                 catch(IOException){}
             });
         }
         public void Dispose(){stop.Cancel();}
-    }}
+    }
+}

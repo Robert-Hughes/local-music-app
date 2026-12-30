@@ -176,7 +176,6 @@ internal sealed class YouTubeSource(Grid panel, string profile, string id) : IVi
     void SendVolume()
     {
         if(!ready||finished)return;
-        TrackProcessIds();
         try{view!.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { volume, muted }));}
         catch(Exception ex){Fail(ex.Message);}
     }
