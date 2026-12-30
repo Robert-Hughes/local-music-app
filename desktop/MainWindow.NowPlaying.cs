@@ -14,6 +14,7 @@ internal sealed partial class MainWindow
     private Image largeArt=null!;
     private TextBlock nowPlayingStatus=null!,nowMediaLabel=null!;
     private Button nowPlayingToggle=null!,playingArtButton=null!;
+    private string? lastQualityTip;
     private StatefulTransportButton videoButton=null!;
     private StackPanel videoControls=null!;
     private CancellationTokenSource? largeArtCancel;
@@ -94,10 +95,33 @@ internal sealed partial class MainWindow
         if(nowPlayingView is null)return;
         largeArt.Visibility=player.ShowingVideo?Visibility.Collapsed:Visibility.Visible;
         nowMediaLabel.Text=player.ShowingVideo?"VIDEO MODE":"ALBUM ART";
+        var qualityTip=player.ShowingVideo?QualityTooltip(player.VideoQuality):null;
+        if(qualityTip!=lastQualityTip)
+        {
+            lastQualityTip=qualityTip;
+            ToolTipService.SetToolTip(nowMediaLabel,qualityTip);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(nowMediaLabel,qualityTip??"");
+        }
         if(nowPlaying&&largeArtUri!=player.Current?.Uri)RefreshLargeArtwork();
         if(player.ShowingVideo)nowPlayingStatus.Text="";
     }
 
+    internal static string QualityTooltip(string? quality)=>"YouTube quality: "+(quality switch
+    {
+        "tiny"=>"144p",
+        "small"=>"240p",
+        "medium"=>"360p",
+        "large"=>"480p",
+        "hd720"=>"720p HD",
+        "hd1080"=>"1080p Full HD",
+        "hd1440"=>"1440p",
+        "hd2160"=>"2160p (4K)",
+        "hd2880"=>"2880p",
+        "hd4320"=>"4320p (8K)",
+        "highres"=>"High resolution (exact size not reported)",
+        null or "" or "auto" or "default"=>"Auto (resolution not yet reported)",
+        _=>$"{quality} (reported by YouTube)"
+    })+" — Auto selection";
     private async void RefreshLargeArtwork()
     {
         if(!nowPlaying)return;

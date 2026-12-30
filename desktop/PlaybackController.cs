@@ -12,12 +12,14 @@ internal sealed class PlaybackController : IDisposable
     private readonly AppState state;
     private readonly HandoverProbe.Trace? handoverTrace;
     private IVideoSource? video;
+    private bool localAudioNeedsReopen;
     public string Preference {get;private set;}="";
     public VideoLink? ActiveLink {get;private set;}
     private Queue<VideoLink> remaining=new();
     public Func<string,IVideoSource?>? CreateVideo { get; set; }
     public bool VideoMode { get; private set; }
     public bool ShowingVideo => video != null;
+    public string? VideoQuality=>video?.Quality;
     private readonly DispatcherQueue dispatcher;
     private readonly SemaphoreSlim serial=new(1,1);
     private JsonElement? undo;
@@ -48,6 +50,7 @@ internal sealed class PlaybackController : IDisposable
     public long Position=>opening?restoredPosition:video?.Position??engine.Position;
     private long LocalDuration=>opening?Current?.DurationMs??0:engine.Duration>0?engine.Duration:Current?.DurationMs??0;
     public long VideoDuration=>video?.Duration??0;
+    internal int LocalOpenCount=>engine.OpenCount;
     internal double AppliedLocalVolume=>engine.AppliedVolume;
     internal bool AppliedLocalMuted=>engine.AppliedMuted;
     // The WebView initially has no duration. Retain the local timeline until
@@ -189,33 +192,31 @@ internal sealed class PlaybackController : IDisposable
         else video.Seek(ms);
     }
 
-    public Task SetVideoMode(bool enabled)=>Run(()=>
+    public Task SetVideoMode(bool enabled)=>Run(async()=>
     {
-        if(VideoMode==enabled)return Task.CompletedTask;
+        if(VideoMode==enabled)return;
         VideoMode=enabled;
         if(enabled)TryVideo(Position);
-        else ResumeLocal();
+        else await ResumeLocal();
         Changed?.Invoke();
-        return Task.CompletedTask;
     });
 
-    public Task ChooseVideo(string kind,string? id=null)=>Run(()=>
+    public Task ChooseVideo(string kind,string? id=null)=>Run(async()=>
     {
         // An explicit choice carries its kind to subsequent tracks; the
         // exact video ID applies only to this track, never to another one.
         Preference=kind;
         state.Write("video-kind.json",kind);
-        if(video is not null&&ActiveLink?.Id==id){Changed?.Invoke();return Task.CompletedTask;}
+        if(video is not null&&ActiveLink?.Id==id){Changed?.Invoke();return;}
         VideoMode=true;
         var ms=Position;
         if(Current!=null)
         {
             bool wasVideo=video!=null;
             CloseVideo();
-            if(!TryVideo(ms,id)&&wasVideo){engine.Seek(ms);PlaySource(desiredPlay);}
+            if(!TryVideo(ms,id)&&wasVideo)await ResumeLocalAt(ms);
         }
         Changed?.Invoke();
-        return Task.CompletedTask;
     });
 
     private void CloseVideo()
@@ -225,17 +226,42 @@ internal sealed class PlaybackController : IDisposable
         previous?.Dispose();
     }
 
-    private void ResumeLocal()
+    private async Task ResumeLocal()
     {
         if(video is null)return;
         handoverTrace?.Mark($"return to local: requested={Volume}, muted={Muted}, actual={engine.AppliedVolume}, decoder muted={engine.AppliedMuted}");
         handoverTrace?.Capture();
         long ms=video.Position;
         CloseVideo();
-        engine.Seek(ms);
-        PlaySource(desiredPlay);
+        handoverTrace?.Mark("WebView disposed");
+        await ResumeLocalAt(ms);
         engine.UpdateSystemTimeline(Position,Duration);
         handoverTrace?.Mark($"return complete: actual={engine.AppliedVolume}, decoder muted={engine.AppliedMuted}");
+    }
+
+    private async Task ResumeLocalAt(long ms)
+    {
+        if(localAudioNeedsReopen&&Current is {} track)
+        {
+            // WinRT's Volume property updates while paused, but a previously
+            // active render pipeline can briefly emit the old gain after a
+            // WebView handover. Recreate that source at the latest gain.
+            opening=true;restoredPosition=ms;
+            try
+            {
+                handoverTrace?.Mark("reopen local source at current gain");
+                engine.Clear();
+                engine.SetVolume(Volume,Muted);
+                await engine.OpenAsync(track,ms,false);
+                if(disposed)return;
+                engine.SetVolume(Volume,Muted);
+                localAudioNeedsReopen=false;
+            }
+            finally{opening=false;}
+        }
+        else engine.Seek(ms);
+        handoverTrace?.Mark("local play begin");
+        PlaySource(desiredPlay);
     }
 
     private bool TryVideo(long ms,string? id=null)
@@ -251,7 +277,7 @@ internal sealed class PlaybackController : IDisposable
         ActiveLink=link;
         engine.Pause();
         video=source;
-        source.Failed+=message=>dispatcher.TryEnqueue(async()=>await Run(()=>
+        source.Failed+=message=>dispatcher.TryEnqueue(async()=>await Run(async()=>
         {
             if(video==source)
             {
@@ -259,14 +285,13 @@ internal sealed class PlaybackController : IDisposable
                 {
                     var saved=source.Position;
                     CloseVideo();
-                    if(StartNextLink(saved)){Changed?.Invoke();return Task.CompletedTask;}
-                    engine.Seek(saved);PlaySource(desiredPlay);
+                    if(StartNextLink(saved)){Changed?.Invoke();return;}
+                    await ResumeLocalAt(saved);
                 }
-                else ResumeLocal();
+                else await ResumeLocal();
                 Error?.Invoke($"Video unavailable ({message}). Using local audio.");
                 Changed?.Invoke();
             }
-            return Task.CompletedTask;
         }));
         source.Ended+=()=>dispatcher.TryEnqueue(async()=>{if(video==source)await Next(false);});
         source.PlaybackChanged+=playing=>
@@ -286,6 +311,7 @@ internal sealed class PlaybackController : IDisposable
     {
         level=Math.Clamp(level,0,100);
         if(Volume==level&&Muted==muted)return;
+        if(video is not null)localAudioNeedsReopen=true;
         Volume=level;Muted=muted;
         engine.SetVolume(level,muted);
         video?.SetVolume(level,muted);
@@ -331,6 +357,7 @@ internal sealed class PlaybackController : IDisposable
         {
             // Keep the local decoder paused and ready for immediate fallback.
             await engine.OpenAsync(queue[index],position,play&&!VideoMode);
+            localAudioNeedsReopen=false;
             if(!disposed && VideoMode && !TryVideo(position) && play)engine.Play();
         }
         catch{desiredPlay=false;checkpointable=false;throw;}

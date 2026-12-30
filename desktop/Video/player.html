@@ -57,6 +57,7 @@ function onYouTubeIframeAPIReady() {
                 if (data === YT.PlayerState.ENDED) send("ended", {revision});
                 else if (ready) sample();
             },
+            onPlaybackQualityChange:({data}) => send("quality",{quality:data}),
             onError:({data}) => send("error",{code:data}),
             onAutoplayBlocked:() => send("blocked",{revision})
         }

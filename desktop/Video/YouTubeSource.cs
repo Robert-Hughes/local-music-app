@@ -11,6 +11,7 @@ internal interface IVideoSource : IDisposable
     long Position { get; }
     long Duration { get; }
     bool Playing { get; }
+    string? Quality=>null;
     event Action? Ended;
     event Action<string>? Failed;
     event Action<bool>? PlaybackChanged;
@@ -36,6 +37,7 @@ internal sealed class YouTubeSource(Grid panel, string profile, string id) : IVi
     public long Position { get; private set; }
     public long Duration { get; private set; }
     public bool Playing { get; private set; }
+    public string? Quality { get; private set; }
     public event Action? Ended;
     public event Action<string>? Failed;
     public event Action<bool>? PlaybackChanged;
@@ -111,7 +113,8 @@ internal sealed class YouTubeSource(Grid panel, string profile, string id) : IVi
         if (msg.TryGetProperty("revision",out var rev) && rev.GetInt32() != revision) return;
         switch (evt.GetString())
         {
-            case "ready": ready = true; SendVolume(); Send(Position); break;
+            case "ready": ready = true; TrackProcessIds(); SendVolume(); Send(Position); break;
+            case "quality": Quality=msg.TryGetProperty("quality",out var q)&&q.ValueKind==JsonValueKind.String?q.GetString():null; break;
             case "error": Fail(msg.TryGetProperty("code", out var code) ? $"YouTube error {code}" : "Cannot reach YouTube"); break;
             case "ended":
                 Playing = wanted = false;
@@ -165,14 +168,21 @@ internal sealed class YouTubeSource(Grid panel, string profile, string id) : IVi
         Send(Position);
     }
     public void SetVolume(int level,bool isMuted){volume=Math.Clamp(level,0,100);muted=isMuted;SendVolume();}
+    void TrackProcessIds()
+    {
+        if(!HandoverProbe.TraceEnabled)return;
+        try{foreach(var info in view!.CoreWebView2.Environment.GetProcessInfos())HandoverProbe.TrackWebView((uint)info.ProcessId);}catch{}
+    }
     void SendVolume()
     {
         if(!ready||finished)return;
+        TrackProcessIds();
         try{view!.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { volume, muted }));}
         catch(Exception ex){Fail(ex.Message);}
     }
     public void Dispose()
     {
+        TrackProcessIds();
         finished = true;
         lifetime.Cancel();
         lifetime.Dispose();

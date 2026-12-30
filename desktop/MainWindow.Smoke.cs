@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml;
 namespace LocalMusic.Desktop;
 
 internal sealed partial class MainWindow
@@ -8,6 +9,7 @@ internal sealed partial class MainWindow
     {
         public bool Closed {get;private set;}
         public bool Playing {get;private set;}
+        public string? Quality {get;set;}
         public long Position {get;private set;}
         public long Duration {get;set;}=30000;
         public int Volume {get;private set;}=100;
@@ -256,6 +258,12 @@ internal sealed partial class MainWindow
                 Check("video startup retains local timeline and slider",player.VideoDuration==0&&player.Duration==localDuration&&
                     Math.Abs(player.Position-localPosition)<500&&timeline.IsEnabled&&Math.Abs(timeline.Value-localPosition)<1000&&timeline.Maximum==localDuration);
                 Check("video inherits player volume and mute",alternatives[0].Volume==37&&alternatives[0].Muted);
+                alternatives[0].Quality="hd1080";
+                UpdateTime();
+                Check("video mode title tooltip reports actual playback quality",ToolTipService.GetToolTip(nowMediaLabel) is string tip&&tip.Contains("1080p"));
+                alternatives[0].Quality="hd720";
+                UpdateTime();
+                Check("quality tooltip follows stream quality changes",ToolTipService.GetToolTip(nowMediaLabel) is string changedTip&&changedTip.Contains("720p"));
                 player.SetVolume(61,false);
                 Check("volume updates active video",alternatives[0].Volume==61&&!alternatives[0].Muted);
                 alternatives[0].Duration=30000;
@@ -308,8 +316,11 @@ internal sealed partial class MainWindow
                 player.SetVolume(4,false);
                 await player.SetPlaying(true);
                 var beforeHandover=player.AppliedLocalVolume;
+                var opensBefore=player.LocalOpenCount;
+                var positionBeforeHandover=player.Position;
                 await player.SetVideoMode(false);
                 var immediate=player.AppliedLocalVolume;
+                Check("gain-changed handover reopens native audio at matching position",player.LocalOpenCount==opensBefore+1&&Math.Abs(player.Position-positionBeforeHandover)<500,new{opensBefore,player.LocalOpenCount,positionBeforeHandover,player.Position});
                 await Task.Delay(220);
                 var later=player.AppliedLocalVolume;
                 Check("local gain is unchanged across video handover",player.WantsPlayback&&!player.AppliedLocalMuted&&
@@ -383,6 +394,9 @@ internal sealed partial class MainWindow
                     var diagnostics=player.ShowingVideo?await browser.ExecuteScriptAsync(
                         "[player.getPlayerState(),player.getCurrentTime(),document.visibilityState,wanted]"):"closed";
                     Check("video plays",player.IsPlaying&&player.Position>1700,new{player.Position,player.Duration,status.Text,diagnostics});
+                    await browser.ExecuteScriptAsync("send('quality',{quality:'hd1080'})");
+                    await Task.Delay(150);UpdateTime();
+                    Check("live quality message reaches title tooltip",player.VideoQuality=="hd1080"&&ToolTipService.GetToolTip(nowMediaLabel) is string liveTip&&liveTip.Contains("1080p"),player.VideoQuality);
                     await player.Seek(12500);
                     await Task.Delay(1800);
                     await player.SetPlaying(false);

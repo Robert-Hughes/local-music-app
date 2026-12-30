@@ -20,6 +20,7 @@ internal sealed class PlaybackEngine : IDisposable
     public event Action<string>? Failed;
     public event Action<SystemMediaTransportControlsButton>? SystemCommand;
     public string SystemControlsStatus { get; private set; } = "System media controls unavailable";
+    internal int OpenCount{get;private set;}
     internal double AppliedVolume=>player.Volume;
     internal bool AppliedMuted=>player.IsMuted;
     public long Position => ready ? Math.Max(0,(long)player.PlaybackSession.Position.TotalMilliseconds) : 0;
@@ -68,7 +69,7 @@ internal sealed class PlaybackEngine : IDisposable
             player.Source=source;
             old?.Dispose();
             await signal.Task.WaitAsync(TimeSpan.FromSeconds(15));
-            ready=true;
+            ready=true;OpenCount++;
             Seek(position);
             if(play)Play();else Pause();
             await UpdateMetadata(track,file);
