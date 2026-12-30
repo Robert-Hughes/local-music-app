@@ -278,6 +278,33 @@ internal sealed partial class MainWindow
                 await player.SetVideoMode(false);
                 await player.SetVideoMode(true);
                 Check("selected kind survives switching video mode",player.ActiveLink==links[0]&&player.Preference=="music");
+                if(Environment.GetEnvironmentVariable("LOCAL_MUSIC_HANDOVER_PROBE")=="1")
+                {
+                    await player.SetVideoMode(false);
+                    player.SetVolume(90,false);
+                    await player.Seek(1500);
+                    await player.SetPlaying(true);
+                    await Task.Delay(400);
+                    var high=await HandoverProbe.Measure(240);
+                    await player.SetVideoMode(true);
+                    await Task.Delay(400);
+                    player.SetVolume(10,false);
+                    await Task.Delay(1000);
+                    var quiet=await HandoverProbe.Measure(240);
+                    var started=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var captured=HandoverProbe.Measure(1200,started);
+                    await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                    var sw=System.Diagnostics.Stopwatch.StartNew();
+                    await player.SetVideoMode(false);
+                    var called=sw.Elapsed.TotalMilliseconds;
+                    var after=await captured;
+                    await player.SetPlaying(false);
+                    float hi=high.Max(v=>v.Peak),noise=quiet.Max(v=>v.Peak);
+                    float early=after.Where(v=>v.Ms<400).Max(v=>v.Peak),tail=after.Where(v=>v.Ms>800).Max(v=>v.Peak);
+                    Check("real audio peak during high-to-video-low-to-local transition",hi>0.005&&noise<hi*0.025&&tail>hi*0.08&&tail<hi*0.15&&early<hi*0.17,
+                        new{hi,noise,early,tail,called,trace=after.Select(v=>new{ms=Math.Round(v.Ms,1),v.Peak})});
+                    await player.SetVideoMode(true);
+                }
                 player.SetVolume(4,false);
                 await player.SetPlaying(true);
                 var beforeHandover=player.AppliedLocalVolume;
@@ -364,6 +391,40 @@ internal sealed partial class MainWindow
                         new{player.Position,player.Duration,status.Text});
                     await player.Seek(1700);
                     await Task.Delay(800);
+                    if(Environment.GetEnvironmentVariable("LOCAL_MUSIC_HANDOVER_PROBE")=="1")
+                    {
+                        await player.SetVideoMode(false);
+                        player.SetVolume(90,false);
+                        await player.Seek(2000);
+                        await player.SetPlaying(true);
+                        await Task.Delay(350);
+                        var high=await HandoverProbe.Measure(240);
+                        await player.SetVideoMode(true);
+                        for(int i=0;i<150&&player.ShowingVideo&&!player.IsPlaying;i++)await Task.Delay(100);
+                        if(player.ShowingVideo&&videoPanel.Children[0] is WebView2 live)
+                        {
+                            live.CoreWebView2.IsMuted=true;
+                            await Task.Delay(500);
+                            var quiet=await HandoverProbe.Measure(200);
+                            var started=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                            var capture=HandoverProbe.Measure(1200,started);
+                            await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                            player.SetVolume(10,false);
+                            await player.SetVideoMode(false);
+                            var values=await capture;
+                            await player.SetPlaying(false);
+                            var hi=high.Max(x=>x.Peak);
+                            var noise=quiet.Max(x=>x.Peak);
+                            var early=values.Where(x=>x.Ms<400).Max(x=>x.Peak);
+                            var later=values.Where(x=>x.Ms>800).Max(x=>x.Peak);
+                            Check("live high-to-video-low-to-local audio peak diagnostic",hi>0.005&&noise<hi*0.025&&later>hi*0.08&&later<hi*0.15&&early<hi*0.17,
+                                new{hi,noise,early,later,trace=values.Select(x=>new{ms=Math.Round(x.Ms,1),x.Peak})});
+                        }
+                        await player.SetPlaying(false);
+                        await player.SetVideoMode(false);
+                        await player.Seek(1700);
+                        await Task.Delay(300);
+                    }
                 }
                 await player.SetVideoMode(false);
                 await Task.Delay(300);

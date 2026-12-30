@@ -10,6 +10,7 @@ internal sealed class PlaybackController : IDisposable
 {
     private readonly PlaybackEngine engine;
     private readonly AppState state;
+    private readonly HandoverProbe.Trace? handoverTrace;
     private IVideoSource? video;
     public string Preference {get;private set;}="";
     public VideoLink? ActiveLink {get;private set;}
@@ -65,6 +66,7 @@ internal sealed class PlaybackController : IDisposable
     {
         Preference=state.Read<string>("video-kind.json")??"";
         this.state=state;this.dispatcher=dispatcher;engine=new();
+        if(Environment.GetEnvironmentVariable("LOCAL_MUSIC_HANDOVER_TRACE")=="1")handoverTrace=new(state.DirectoryPath);
         var volume=state.Read<VolumeSettings>("volume.json");
         if(volume is not null){Volume=Math.Clamp(volume.Level,0,100);Muted=volume.Muted;}
         engine.SetVolume(Volume,Muted);
@@ -226,11 +228,14 @@ internal sealed class PlaybackController : IDisposable
     private void ResumeLocal()
     {
         if(video is null)return;
+        handoverTrace?.Mark($"return to local: requested={Volume}, muted={Muted}, actual={engine.AppliedVolume}, decoder muted={engine.AppliedMuted}");
+        handoverTrace?.Capture();
         long ms=video.Position;
         CloseVideo();
         engine.Seek(ms);
         PlaySource(desiredPlay);
         engine.UpdateSystemTimeline(Position,Duration);
+        handoverTrace?.Mark($"return complete: actual={engine.AppliedVolume}, decoder muted={engine.AppliedMuted}");
     }
 
     private bool TryVideo(long ms,string? id=null)
@@ -242,6 +247,7 @@ internal sealed class PlaybackController : IDisposable
     private bool StartNextLink(long ms)
     {
         if(!VideoMode || !remaining.TryDequeue(out var link) || CreateVideo?.Invoke(link.Id) is not {} source)return false;
+        handoverTrace?.Mark($"enter video: requested={Volume}, local={engine.AppliedVolume}");
         ActiveLink=link;
         engine.Pause();
         video=source;
@@ -283,6 +289,7 @@ internal sealed class PlaybackController : IDisposable
         Volume=level;Muted=muted;
         engine.SetVolume(level,muted);
         video?.SetVolume(level,muted);
+        handoverTrace?.Mark($"volume: requested={level}, muted={muted}, video={ShowingVideo}, actual={engine.AppliedVolume}");
         try{state.Write("volume.json",new VolumeSettings(level,muted));}
         catch(Exception ex){Error?.Invoke("Could not save volume: "+ex.Message);}
     }
@@ -368,6 +375,6 @@ internal sealed class PlaybackController : IDisposable
     public void Dispose()
     {
         if(disposed)return;
-        Save();disposed=true;CloseVideo();engine.Dispose();
+        Save();disposed=true;CloseVideo();engine.Dispose();handoverTrace?.Dispose();
     }
 }

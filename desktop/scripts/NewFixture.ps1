@@ -14,7 +14,12 @@ function New-SilentWav([string]$Path) {
         $w.Write([int]16);$w.Write([int16]1);$w.Write([int16]1)
         $w.Write([int]22050);$w.Write([int]44100);$w.Write([int16]2);$w.Write([int16]16)
         $w.Write([Text.Encoding]::ASCII.GetBytes('data'));$w.Write([int]($samples*2))
-        $w.Write([byte[]]::new($samples*2))
+        if($env:LOCAL_MUSIC_HANDOVER_PROBE){
+            # Quiet synthetic 523 Hz diagnostic tone (not music).
+            $pcm=[int16[]]::new($samples)
+            for($i=0;$i -lt $samples;$i++){ $pcm[$i]=[int16](980*[math]::Sin(2*[math]::PI*523*$i/22050)) }
+            $bytes=[byte[]]::new($samples*2); [Buffer]::BlockCopy($pcm,0,$bytes,0,$bytes.Length); $w.Write($bytes)
+        }else{$w.Write([byte[]]::new($samples*2))}
     } finally { $w.Dispose();$stream.Dispose() }
 }
 New-SilentWav (Join-Path $Folder 'First.wav')
