@@ -47,6 +47,8 @@ internal sealed class PlaybackController : IDisposable
     public long Position=>opening?restoredPosition:video?.Position??engine.Position;
     private long LocalDuration=>opening?Current?.DurationMs??0:engine.Duration>0?engine.Duration:Current?.DurationMs??0;
     public long VideoDuration=>video?.Duration??0;
+    internal double AppliedLocalVolume=>engine.AppliedVolume;
+    internal bool AppliedLocalMuted=>engine.AppliedMuted;
     // The WebView initially has no duration. Retain the local timeline until
     // YouTube supplies a real duration instead of collapsing the slider to 1ms.
     public long Duration=>VideoDuration>0?VideoDuration:Math.Max(LocalDuration,video?.Position??0);

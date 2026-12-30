@@ -360,6 +360,7 @@ internal sealed partial class MainWindow
         shuffleButton.SetMode(player.Shuffled?1:0);
         repeatButton.SetMode(player.RepeatMode);
         videoButton.SetSelected(player.VideoMode);
+        UpdateVolume();
         videoOptions.SetSelected(player.VideoMode);
         string hint=player.VideoMode?(player.ShowingVideo?"Return to local audio":"Video mode on · using local audio")
             :"Enable YouTube music videos";

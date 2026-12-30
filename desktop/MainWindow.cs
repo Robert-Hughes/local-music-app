@@ -249,12 +249,13 @@ internal sealed partial class MainWindow : Window
 
     private void UpdateVolume()
     {
-        var quiet=player.Muted||player.Volume==0;
+        var floor=player.ShowingVideo&&player.Volume<5;
+        var quiet=player.Muted||player.Volume==0||floor;
         if(muteButton.Content is StackPanel stack&&stack.Children[0] is FontIcon glyph)glyph.Glyph=quiet?"\uE74F":"\uE767";
-        var hint=player.Muted?"Unmute":$"Mute ({player.Volume}%)";
+        var hint=player.Muted?"Unmute":floor?"Video muted below 5%":$"Mute ({player.Volume}%)";
         ToolTipService.SetToolTip(muteButton,hint);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(muteButton,hint);
-        ToolTipService.SetToolTip(volumeSlider,$"Volume: {player.Volume}%");
+        ToolTipService.SetToolTip(volumeSlider,floor?$"Volume: {player.Volume}% (video muted below 5%)":$"Volume: {player.Volume}%");
     }
     private void ToggleQueue(){if(nowPlaying)nowQueueVisible=!nowQueueVisible;else queueVisible=!queueVisible;LayoutBody();}
     private async void RootKeyDown(object sender,KeyRoutedEventArgs e)

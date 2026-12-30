@@ -25,8 +25,12 @@ function apply() {
 bridge.addEventListener("message", ({data}) => {
     if (data.volume != null) {
         if (ready) {
-            player.setVolume(data.volume);
-            if (data.muted) player.mute(); else player.unMute();
+            // The current YouTube embed clamps 0..4 to 5, even though the
+            // documented range is 0..100. Explicitly mute that lower range.
+            const quiet = data.muted || data.volume < 5;
+            player.setVolume(Math.max(5, data.volume));
+            if (quiet) player.mute();
+            else player.unMute();
         }
         return;
     }

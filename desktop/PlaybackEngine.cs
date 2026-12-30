@@ -20,6 +20,8 @@ internal sealed class PlaybackEngine : IDisposable
     public event Action<string>? Failed;
     public event Action<SystemMediaTransportControlsButton>? SystemCommand;
     public string SystemControlsStatus { get; private set; } = "System media controls unavailable";
+    internal double AppliedVolume=>player.Volume;
+    internal bool AppliedMuted=>player.IsMuted;
     public long Position => ready ? Math.Max(0,(long)player.PlaybackSession.Position.TotalMilliseconds) : 0;
     public long Duration => ready ? Math.Max(0,(long)player.PlaybackSession.NaturalDuration.TotalMilliseconds) : 0;
     public bool Playing => ready && player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing;

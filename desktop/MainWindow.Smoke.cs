@@ -278,6 +278,17 @@ internal sealed partial class MainWindow
                 await player.SetVideoMode(false);
                 await player.SetVideoMode(true);
                 Check("selected kind survives switching video mode",player.ActiveLink==links[0]&&player.Preference=="music");
+                player.SetVolume(4,false);
+                await player.SetPlaying(true);
+                var beforeHandover=player.AppliedLocalVolume;
+                await player.SetVideoMode(false);
+                var immediate=player.AppliedLocalVolume;
+                await Task.Delay(220);
+                var later=player.AppliedLocalVolume;
+                Check("local gain is unchanged across video handover",player.WantsPlayback&&!player.AppliedLocalMuted&&
+                    Math.Abs(beforeHandover-0.04)<0.0001&&Math.Abs(immediate-beforeHandover)<0.0001&&Math.Abs(later-beforeHandover)<0.0001,
+                    new{beforeHandover,immediate,later});
+                await player.SetPlaying(false);
             }
             finally
             {
@@ -312,14 +323,32 @@ internal sealed partial class MainWindow
                     browser.CoreWebView2.IsMuted=true;
                     // WebView stays muted at its device boundary; verify native
                     // volume and mute still reach the actual iframe API.
+                    // Iframe API setters are asynchronous. Wait for an actual
+                    // matching readback rather than comparing after a fixed delay.
+                    async Task<string> AwaitVolumeState(string expected)
+                    {
+                        string actual="";
+                        for(int i=0;i<30;i++)
+                        {
+                            await Task.Delay(100);
+                            actual=await browser.ExecuteScriptAsync("[player.getVolume(),player.isMuted()]");
+                            if(actual==expected)break;
+                        }
+                        return actual;
+                    }
                     player.SetVolume(37,true);
-                    await Task.Delay(350);
-                    var volumeState=await browser.ExecuteScriptAsync("[player.getVolume(),player.isMuted()]");
+                    var volumeState=await AwaitVolumeState("[37,true]");
                     Check("live video receives volume and mute",volumeState=="[37,true]",volumeState);
                     player.SetVolume(61,false);
-                    await Task.Delay(350);
-                    volumeState=await browser.ExecuteScriptAsync("[player.getVolume(),player.isMuted()]");
+                    volumeState=await AwaitVolumeState("[61,false]");
                     Check("live video receives unmute and volume",volumeState=="[61,false]",volumeState);
+                    var lowVolumeReadback=new List<string>();
+                    foreach(var level in new[]{10,5,2,1,0,1,2,5})
+                    {
+                        player.SetVolume(level,false);
+                        lowVolumeReadback.Add(await AwaitVolumeState($"[{Math.Max(5,level)},{(level<5?"true":"false")}]"));
+                    }
+                    Check("video explicitly mutes below observed 5 percent floor",lowVolumeReadback.SequenceEqual(new[]{"[10,false]","[5,false]","[5,true]","[5,true]","[5,true]","[5,true]","[5,true]","[5,false]"}),lowVolumeReadback);
                     player.SetVolume(100,false);
                     await player.SetPlaying(true);
                     for(int i=0;i<120 && player.ShowingVideo && !player.IsPlaying;i++)await Task.Delay(100);
