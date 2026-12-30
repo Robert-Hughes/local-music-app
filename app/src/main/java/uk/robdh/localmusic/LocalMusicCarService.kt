@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.media.session.MediaSession as PlatformSession
 import android.os.Bundle
+import android.util.Log
 import android.support.v4.media.session.MediaSessionCompat
 import androidx.car.app.CarAppService
 import androidx.car.app.Screen
@@ -30,6 +31,7 @@ import com.google.common.util.concurrent.ListenableFuture
 internal const val CAR_TOKEN_COMMAND = "uk.robdh.localmusic.CAR_TOKEN"
 internal const val CAR_QUEUE_COMMAND = "uk.robdh.localmusic.CAR_QUEUE"
 internal const val SHOW_PLAYBACK = "androidx.car.app.media.action.SHOW_MEDIA_PLAYBACK"
+private const val CAR_LOG_TAG = "LocalMusicAuto"
 
 /** Pure queue pagination: display the current song immediately, then a bounded page. */
 internal object QueueWindow {
@@ -43,7 +45,10 @@ internal object QueueWindow {
 class LocalMusicCarService : CarAppService() {
     override fun createHostValidator(): HostValidator =
         HostValidator.Builder(this).addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample).build()
-    override fun onCreateSession(sessionInfo: SessionInfo): Session = LocalMusicCarSession()
+    override fun onCreateSession(sessionInfo: SessionInfo): Session {
+        Log.i(CAR_LOG_TAG, "CAL host created car session")
+        return LocalMusicCarSession()
+    }
 }
 
 @UnstableApi
@@ -58,6 +63,7 @@ internal class LocalMusicCarSession : Session() {
         private set
     private var connection: ListenableFuture<MediaController>? = null
     private var pendingPlayback = false
+    private val diagnosticId = Integer.toHexString(System.identityHashCode(this))
     private val executor get() = ContextCompat.getMainExecutor(carContext)
     private val screens get() = carContext.getCarService(androidx.car.app.ScreenManager::class.java)
 
@@ -72,6 +78,7 @@ internal class LocalMusicCarSession : Session() {
     init {
         lifecycle.addObserver(LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_DESTROY) {
+                Log.i(CAR_LOG_TAG, "CAL session $diagnosticId destroyed; ready=$ready")
                 controller?.removeListener(playerListener)
                 connection?.let(MediaController::releaseFuture)
                 controller = null
@@ -86,12 +93,14 @@ internal class LocalMusicCarSession : Session() {
 
     override fun onCreateScreen(intent: Intent): Screen {
         pendingPlayback = intent.action == SHOW_PLAYBACK
+        Log.i(CAR_LOG_TAG, "CAL session $diagnosticId create screen; playback requested=$pendingPlayback")
         if (connection == null) connect()
         return MusicScreen(this, MusicScreen.View.Home)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        Log.d(CAR_LOG_TAG, "CAL session $diagnosticId new intent; playback requested=${intent.action == SHOW_PLAYBACK}; ready=$ready")
         if (intent.action == SHOW_PLAYBACK) {
             if (ready) showPlayback() else pendingPlayback = true
         }
@@ -106,6 +115,7 @@ internal class LocalMusicCarSession : Session() {
                 refreshScreen()
             }
         }
+        Log.d(CAR_LOG_TAG, "CAL session $diagnosticId connecting to playback service")
         val future = MediaController.Builder(carContext, SessionToken(carContext, ComponentName(carContext, PlaybackService::class.java))).buildAsync()
         connection = future
         future.addListener({
@@ -114,23 +124,29 @@ internal class LocalMusicCarSession : Session() {
                 val c = future.get()
                 controller = c
                 c.addListener(playerListener)
+                Log.i(CAR_LOG_TAG, "CAL session $diagnosticId playback controller connected; requesting media token")
                 val tokenFuture = c.sendCustomCommand(SessionCommand(CAR_TOKEN_COMMAND, Bundle.EMPTY), Bundle.EMPTY)
                 tokenFuture.addListener({
                     if (lifecycle.currentState == Lifecycle.State.DESTROYED) return@addListener
                     try {
-                        val token = tokenFuture.get().extras.getParcelable<PlatformSession.Token>("token")
+                        val tokenResult = tokenFuture.get()
+                        Log.d(CAR_LOG_TAG, "CAL session $diagnosticId media token command result=${tokenResult.resultCode}")
+                        val token = tokenResult.extras.getParcelable<PlatformSession.Token>("token")
                             ?: error("Media session token unavailable")
                         carContext.getCarService(MediaPlaybackManager::class.java)
                             .registerMediaPlaybackToken(MediaSessionCompat.Token.fromToken(token))
                         ready = true
+                        Log.i(CAR_LOG_TAG, "CAL session $diagnosticId media playback token registered; ready=true")
                         refreshScreen()
                         if (pendingPlayback) { pendingPlayback = false; showPlayback() }
                     } catch (e: Exception) {
+                        Log.e(CAR_LOG_TAG, "CAL session $diagnosticId media playback token registration failed", e)
                         error = "Playback controls unavailable"
                         refreshScreen()
                     }
                 }, executor)
             } catch (e: Exception) {
+                Log.e(CAR_LOG_TAG, "CAL session $diagnosticId failed to connect to playback service", e)
                 error = "Cannot connect to playback"
                 refreshScreen()
             }
