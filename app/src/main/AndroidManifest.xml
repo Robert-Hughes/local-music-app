@@ -18,7 +18,7 @@
             </intent-filter>
         </service>
         <!-- ArtworkProvider enforces the caller's verified package and UID at openFile. -->
-        <provider android:name=".ArtworkProvider" android:authorities="uk.rob.localmusic.artwork" android:exported="true" android:grantUriPermissions="false"/>
+        <provider android:name=".ArtworkProvider" android:authorities="uk.robdh.localmusic.artwork" android:exported="true" android:grantUriPermissions="false"/>
         <receiver android:name="androidx.media3.session.MediaButtonReceiver" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MEDIA_BUTTON"/></intent-filter>
         </receiver>

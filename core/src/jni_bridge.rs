@@ -42,14 +42,14 @@ fn output(env: &mut JNIEnv<'_>, value: Vec<u8>) -> Result<jstring, String> {
         .map_err(|e| e.to_string())
 }
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_uk_rob_localmusic_NativeCore_nativeAbiVersion(
+pub extern "system" fn Java_uk_robdh_localmusic_NativeCore_nativeAbiVersion(
     _: JNIEnv<'_>,
     _: JObject<'_>,
 ) -> jint {
     crate::ABI_VERSION as jint
 }
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_uk_rob_localmusic_NativeCore_nativeCall(
+pub extern "system" fn Java_uk_robdh_localmusic_NativeCore_nativeCall(
     mut env: JNIEnv<'_>,
     _: JObject<'_>,
     op: JString<'_>,
@@ -63,7 +63,7 @@ pub extern "system" fn Java_uk_rob_localmusic_NativeCore_nativeCall(
     })
 }
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_uk_rob_localmusic_NativeCore_nativeEncodeSnapshot(
+pub extern "system" fn Java_uk_robdh_localmusic_NativeCore_nativeEncodeSnapshot(
     mut env: JNIEnv<'_>,
     _: JObject<'_>,
     root: JString<'_>,
@@ -83,7 +83,7 @@ pub extern "system" fn Java_uk_rob_localmusic_NativeCore_nativeEncodeSnapshot(
     })
 }
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_uk_rob_localmusic_NativeCore_nativeDecodeSnapshot(
+pub extern "system" fn Java_uk_robdh_localmusic_NativeCore_nativeDecodeSnapshot(
     mut env: JNIEnv<'_>,
     _: JObject<'_>,
     root: JString<'_>,
@@ -192,7 +192,7 @@ impl flac::MetadataInput for JavaReader<'_, '_> {
     }
 }
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_uk_rob_localmusic_NativeCore_nativeReadFlac<'local>(
+pub extern "system" fn Java_uk_robdh_localmusic_NativeCore_nativeReadFlac<'local>(
     mut env: JNIEnv<'local>,
     _: JObject<'local>,
     stream: JObject<'local>,

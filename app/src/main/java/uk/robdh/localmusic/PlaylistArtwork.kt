@@ -1,4 +1,4 @@
-package uk.rob.localmusic
+package uk.robdh.localmusic
 
 /** Index metadata from the selected SAF tree; never infer document IDs from paths. */
 data class PlaylistArt(val path:String,val uri:String,val modified:Long,val size:Long) {

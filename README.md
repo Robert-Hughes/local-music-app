@@ -30,7 +30,13 @@ Requires JDK 17+, Android SDK platform 36, Build Tools 35.0.0, Android NDK r30 (
 
 On Windows use gradlew.bat. Gradle builds both native Android ABIs and a host JNI library for JVM tests, with project-local Cargo output under core/build/cargo/ and generated APK libraries under app/build/. The native dependency versions are locked; builds use Cargo offline by default. On a new machine, populate the Rust dependency cache explicitly before building, or opt in to dependency downloads with -PrustAllowDownload=true. No global Cargo settings are changed. The debug APK is in app/build/outputs/apk/debug/. Select the directory containing your local music and playlists in the app's folder chooser. It will not change those files.
 
-A normal debug build uses the Android SDK's local debug key. To update an existing installation signed with a separate development key, set LOCALMUSIC_KEYSTORE to its local path before building. Keys should never be committed. A differently signed APK cannot update an installed app of the same application ID.
+A normal debug build uses the Android SDK's local debug key. To update an existing installation signed with a separate development key, set LOCALMUSIC_KEYSTORE to its local path before building. When this variable is set, release APKs and AABs use the same explicit external key; without it, release builds are unsigned. Keys should never be committed. A differently signed APK cannot update an installed app of the same application ID.
+
+### Android package migration (0.8.4)
+
+Before the first Google Play upload, the Android namespace/application ID changed from `uk.rob.localmusic` to `uk.robdh.localmusic` (the owner's registered `robdh.uk` domain). The artwork content-provider authority, custom car command IDs and all JNI exports follow the new namespace; the desktop C ABI is unchanged. The normal target SDK is now 36. Retain the same locally held development signing certificate for Play App Signing if the chosen Play signing scheme supports local APK updates.
+
+Android regards the new identifier as a separate app. It cannot directly inherit the old application's persisted Storage Access Framework read grant. Choose the same Music folder again in the new app. During migration on a debuggable device, app-private `shared_prefs` (library, UI and playback checkpoint) can be copied using `adb run-as` into the new application's storage while it is stopped; verify hashes, then grant the Music tree via the normal system picker and cold-launch the new app. The derived `no_backup/library-snapshot-v1.bin` may optionally be copied with hash verification, or rebuilt by scanning the same folder. Keep the old app installed until the new package has restored state successfully. Do not copy or expose any music files.
 
 ## Android Auto
 

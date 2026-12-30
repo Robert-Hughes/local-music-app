@@ -1,4 +1,4 @@
-package uk.rob.localmusic
+package uk.robdh.localmusic
 
 /** One collection card; the library is a distinct view, not a synthetic playlist. */
 internal data class HomeCollection(

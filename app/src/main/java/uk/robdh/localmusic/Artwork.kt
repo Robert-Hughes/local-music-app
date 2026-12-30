@@ -1,4 +1,4 @@
-package uk.rob.localmusic
+package uk.robdh.localmusic
 
 import android.content.ContentProvider
 import android.content.ContentValues
@@ -34,10 +34,10 @@ object Artwork {
     private val folderFiles = LruCache<String,List<Uri>>(2000)
     private fun key(uri:String,pixels:Int) = "$uri@$pixels"
     fun id(uri:String):String = MessageDigest.getInstance("SHA-256").digest(uri.toByteArray()).joinToString(""){"%02x".format(it)}
-    fun uri(track:Track):Uri = Uri.parse("content://uk.rob.localmusic.artwork/v2/${id(track.uri)}")
-    fun libraryUri():Uri = Uri.parse("content://uk.rob.localmusic.artwork/library/v1")
+    fun uri(track:Track):Uri = Uri.parse("content://uk.robdh.localmusic.artwork/v2/${id(track.uri)}")
+    fun libraryUri():Uri = Uri.parse("content://uk.robdh.localmusic.artwork/library/v1")
     fun tabUri(library:Boolean,art:PlaylistArt?=null):Uri = Uri.parse(
-        "content://uk.rob.localmusic.artwork/tab/v2/"+(if(library)"library" else art?.let{id(it.cacheKey)} ?: "playlist"))
+        "content://uk.robdh.localmusic.artwork/tab/v2/"+(if(library)"library" else art?.let{id(it.cacheKey)} ?: "playlist"))
     fun load(ctx:Context, source:String, pixels:Int, done:(Bitmap?)->Unit) {
         val k=key(source,pixels)
         cache.get(k)?.let{done(it);return}
@@ -130,7 +130,7 @@ object Artwork {
 
     /** Playlist artwork is separate from track art, keyed by the indexed sidecar's revision. */
     fun playlistUri(art:PlaylistArt):Uri =
-        Uri.parse("content://uk.rob.localmusic.artwork/playlist/v1/${id(art.cacheKey)}")
+        Uri.parse("content://uk.robdh.localmusic.artwork/playlist/v1/${id(art.cacheKey)}")
 
     fun loadPlaylist(ctx:Context,art:PlaylistArt,pixels:Int,done:(Bitmap?)->Unit) {
         val k=key("playlist:"+art.cacheKey,pixels)

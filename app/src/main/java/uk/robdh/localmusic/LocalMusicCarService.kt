@@ -1,4 +1,4 @@
-package uk.rob.localmusic
+package uk.robdh.localmusic
 
 import android.content.ComponentName
 import android.content.Intent
@@ -27,8 +27,8 @@ import androidx.media3.session.SessionResult
 import androidx.media3.common.util.UnstableApi
 import com.google.common.util.concurrent.ListenableFuture
 
-internal const val CAR_TOKEN_COMMAND = "uk.rob.localmusic.CAR_TOKEN"
-internal const val CAR_QUEUE_COMMAND = "uk.rob.localmusic.CAR_QUEUE"
+internal const val CAR_TOKEN_COMMAND = "uk.robdh.localmusic.CAR_TOKEN"
+internal const val CAR_QUEUE_COMMAND = "uk.robdh.localmusic.CAR_QUEUE"
 internal const val SHOW_PLAYBACK = "androidx.car.app.media.action.SHOW_MEDIA_PLAYBACK"
 
 /** Pure queue pagination: display the current song immediately, then a bounded page. */

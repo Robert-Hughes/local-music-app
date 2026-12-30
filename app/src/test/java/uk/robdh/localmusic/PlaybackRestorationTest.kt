@@ -1,4 +1,4 @@
-package uk.rob.localmusic
+package uk.robdh.localmusic
 
 import org.junit.Assert.*
 import org.junit.Test

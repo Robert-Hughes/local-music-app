@@ -1,9 +1,9 @@
-package uk.rob.localmusic
+package uk.robdh.localmusic
 
 /** Android adapters for shared order-preserving browsing and search policies. */
 object CarBrowse {
-    const val QUEUE_SOURCE_KEY = "uk.rob.localmusic.QUEUE_SOURCE"
-    const val QUEUE_SHUFFLE_KEY = "uk.rob.localmusic.QUEUE_SHUFFLE"
+    const val QUEUE_SOURCE_KEY = "uk.robdh.localmusic.QUEUE_SOURCE"
+    const val QUEUE_SHUFFLE_KEY = "uk.robdh.localmusic.QUEUE_SHUFFLE"
 
     fun inferQueueTitle(library:List<Track>,lists:List<MusicList>,ids:List<String>):String? =
         NativeCore.call("infer_title","library" to library.map(Track::uri),
