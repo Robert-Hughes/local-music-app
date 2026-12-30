@@ -356,6 +356,7 @@ internal sealed partial class MainWindow
         nowTitle.Text=track?.Title??"Nothing playing";
         nowArtist.Text=track is null?"Select a track":$"{track.Artist} · {player.Title}";
         UpdateTransport();
+        UpdateNowPlayingVisual();
         shuffleButton.SetMode(player.Shuffled?1:0);
         repeatButton.SetMode(player.RepeatMode);
         StyleButton(videoButton,player.VideoMode);
@@ -456,6 +457,7 @@ internal sealed partial class MainWindow
     private void UpdateTime()
     {
         UpdateTransport();
+        UpdateNowPlayingVisual();
         var position=pendingSeek??player.Position;
         var total=player.Duration;
         var elapsedText=TimeSpan.FromMilliseconds(Math.Max(0,position)).ToString(@"m\:ss");
@@ -469,7 +471,7 @@ internal sealed partial class MainWindow
         updatingSlider=false;
     }
 
-    private void SetStatus(string text){status.Text=text;ToolTipService.SetToolTip(status,text);}
+    private void SetStatus(string text){status.Text=text;ToolTipService.SetToolTip(status,text);if(nowPlayingStatus is not null&&text.StartsWith("Video unavailable",StringComparison.Ordinal))nowPlayingStatus.Text=text;}
     private static void WriteReport(string path,object value)
     {
         File.WriteAllText(path,JsonSerializer.Serialize(value,new JsonSerializerOptions(NativeCore.Json){WriteIndented=true}));

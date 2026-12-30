@@ -60,7 +60,7 @@ internal sealed partial class MainWindow
             foreach(string kind in new[]{"","music","lyrics","visualiser"})
             {
                 var item=new ToggleMenuFlyoutItem{Text=VideoLink.Label(kind),IsChecked=player.Preference==kind};
-                item.Click+=async(_,_)=>await player.ChooseVideo(kind);
+                item.Click+=async(_,_)=>{nowVideoPreferred=true;await player.ChooseVideo(kind);};
                 menu.Items.Add(item);
             }
             if(links.Length==0)return;
@@ -73,7 +73,7 @@ internal sealed partial class MainWindow
                 if(versions.Length>1)label+=" "+(Array.IndexOf(versions,link)+1);
                 if(link==links[0])label+=" · Default";
                 var item=new ToggleMenuFlyoutItem{Text=label,IsChecked=link==player.ActiveLink};
-                item.Click+=async(_,_)=>await player.ChooseVideo(player.Preference,link.Id);
+                item.Click+=async(_,_)=>{nowVideoPreferred=true;await player.ChooseVideo(player.Preference,link.Id);};
                 menu.Items.Add(item);
             }
         };

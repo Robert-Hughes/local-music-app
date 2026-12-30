@@ -52,19 +52,6 @@ internal sealed partial class MainWindow : Window
     private ListView trackList=null!,queueList=null!;
     private Image collectionArt=null!,playingArt=null!;
     private Button folderButton=null!,refreshButton=null!,playCollection=null!,shuffleCollection=null!;
-    private readonly Grid videoPanel=new(){Visibility=Visibility.Collapsed,Height=320,
-        Background=new SolidColorBrush(Microsoft.UI.Colors.Black)};
-    private Button videoButton=null!;
-    private bool CanShowVideo()=>rootGrid.ActualWidth>=360 && rootGrid.ActualHeight>=510 &&
-        (AppWindow.Presenter as OverlappedPresenter)?.State!=OverlappedPresenterState.Minimized;
-
-    private void LayoutVideo()
-    {
-        videoPanel.Height=Math.Max(202,Math.Min(rootGrid.ActualHeight*.44,rootGrid.ActualWidth*9/16));
-        videoOptions.IsEnabled=videoButton.IsEnabled=CanShowVideo();
-        if(!videoButton.IsEnabled && player.VideoMode)_=player.SetVideoMode(false);
-    }
-
     private Button playbackButton=null!,queueButton=null!;
     private TransportToggle shuffleButton=null!,repeatButton=null!;
     private Slider timeline=null!;
@@ -94,26 +81,24 @@ internal sealed partial class MainWindow : Window
         searchTimer.Tick+=(_,_)=>RefreshTracks();
         seekTimer=dispatch.CreateTimer();seekTimer.Interval=TimeSpan.FromMilliseconds(180);seekTimer.IsRepeating=false;
         seekTimer.Tick+=async(_,_)=>{if(pendingSeek is long p){pendingSeek=null;await player.Seek(p);}};
-        Closed+=(_,_)=>{closed=true;nowArtCancel?.Cancel();artCache.SetRoot(null);ReleaseSearch();cancellation?.Cancel();ticker.Stop();searchTimer.Stop();seekTimer.Stop();player.Dispose();};
+        Closed+=(_,_)=>{closed=true;nowArtCancel?.Cancel();largeArtCancel?.Cancel();artCache.SetRoot(null);ReleaseSearch();cancellation?.Cancel();ticker.Stop();searchTimer.Stop();seekTimer.Stop();player.Dispose();};
         rootGrid.Loaded+=async(_,_)=>{await Initialize();};
     }
 
     private UIElement Build()
     {
         rootGrid=new Grid{Background=Paper,RequestedTheme=ElementTheme.Light,UseLayoutRounding=true};
-        rootGrid.RowDefinitions.Add(AutoRow());
         rootGrid.RowDefinitions.Add(StarRow());rootGrid.RowDefinitions.Add(AutoRow());
         body=new Grid();
         body.ColumnDefinitions.Add(new(){Width=new GridLength(222)});body.ColumnDefinitions.Add(StarCol());
         queueColumn=new(){Width=new GridLength(300)};body.ColumnDefinitions.Add(queueColumn);
-        Add(body,BuildSidebar()); Add(body,BuildMain(),0,1); Add(body,BuildQueue(),0,2);
-        Add(rootGrid,videoPanel);Add(rootGrid,body,1);Add(rootGrid,BuildPlayer(),2);
+        librarySidebar=BuildSidebar();libraryMain=BuildMain();Add(body,librarySidebar);Add(body,libraryMain,0,1);Add(body,BuildQueue(),0,2);Add(body,BuildNowPlaying(),0,0,1,2);
+        Add(rootGrid,body);Add(rootGrid,BuildPlayer(),1);
         rootGrid.KeyDown+=RootKeyDown;
         rootGrid.SizeChanged+=(_,e)=>
         {
             LayoutVideo();
-            body.ColumnDefinitions[0].Width=new GridLength(e.NewSize.Width<950?184:222);
-            queueColumn.Width=queueVisible&&e.NewSize.Width>=1040?new GridLength(300):new GridLength(0);
+            LayoutBody();
         };
         return rootGrid;
     }
@@ -204,10 +189,19 @@ internal sealed partial class MainWindow : Window
     private UIElement BuildPlayer()
     {
         var grid=new Grid{Background=Surface,Padding=new Thickness(20,10,20,12),ColumnSpacing=20};
-        grid.ColumnDefinitions.Add(new(){Width=new GridLength(270)});grid.ColumnDefinitions.Add(StarCol());grid.ColumnDefinitions.Add(AutoCol());
+        grid.ColumnDefinitions.Add(new(){Width=new GridLength(305)});grid.ColumnDefinitions.Add(StarCol());grid.ColumnDefinitions.Add(AutoCol());
         var playing=Horizontal(12);
         playingArt=Asset("Playlist",64);
-        playing.Children.Add(new Border{CornerRadius=new CornerRadius(8),Child=playingArt,Width=64,Height=64});
+        nowPlayingToggle=Icon("\uE70E","Open Now Playing");
+        nowPlayingToggle.Width=30;nowPlayingToggle.Height=64;
+        nowPlayingToggle.Click+=async(_,_)=>await SetNowPlaying(!nowPlaying);
+        playing.Children.Add(nowPlayingToggle);
+        playingArtButton=new Button{Content=playingArt,Width=64,Height=64,Padding=new Thickness(0),
+            CornerRadius=new CornerRadius(8),Background=Transparent,BorderThickness=new Thickness(0)};
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(playingArtButton,"Open Now Playing");
+        ToolTipService.SetToolTip(playingArtButton,"Open Now Playing");
+        playingArtButton.Click+=async(_,_)=>await SetNowPlaying(true);
+        playing.Children.Add(playingArtButton);
         var labels=Vertical(3);labels.MaxWidth=194;
         nowTitle=Text("Nothing playing",15,Ink,true);nowArtist=Text("Select a track",12,Muted);
         labels.Children.Add(nowTitle);labels.Children.Add(nowArtist);playing.Children.Add(labels);Add(grid,playing);
@@ -229,13 +223,13 @@ internal sealed partial class MainWindow : Window
         Add(seekGrid,timeline,0,1);Add(seekGrid,duration,0,2);center.Children.Add(seekGrid);Add(grid,center,0,1);
         queueButton=Button("Queue","\uE8FD");queueButton.Click+=(_,_)=>ToggleQueue();
         videoButton=Icon("\uE714","Enable YouTube music videos");
-        videoButton.Click+=async(_,_)=>await player.SetVideoMode(!player.VideoMode);
+        videoButton.Click+=async(_,_)=>{nowVideoPreferred=!player.VideoMode;await player.SetVideoMode(nowVideoPreferred);};
         var options=Horizontal(8);
-        options.Children.Add(videoButton);options.Children.Add(BuildVideoOptions());options.Children.Add(queueButton);Add(grid,options,0,2);
+        videoControls=Horizontal(6);videoControls.Visibility=Visibility.Collapsed;videoControls.Children.Add(videoButton);videoControls.Children.Add(BuildVideoOptions());options.Children.Add(videoControls);options.Children.Add(queueButton);Add(grid,options,0,2);
         return grid;
     }
 
-    private void ToggleQueue(){queueVisible=!queueVisible;queueColumn.Width=queueVisible&&rootGrid.ActualWidth>=1040?new GridLength(300):new GridLength(0);}
+    private void ToggleQueue(){if(nowPlaying)nowQueueVisible=!nowQueueVisible;else queueVisible=!queueVisible;LayoutBody();}
     private async void RootKeyDown(object sender,KeyRoutedEventArgs e)
     {
         if(e.Key==VirtualKey.F8&&Program.Argument("--scroll-capture") is string path){e.Handled=true;await CaptureScrollVideo(path);return;}

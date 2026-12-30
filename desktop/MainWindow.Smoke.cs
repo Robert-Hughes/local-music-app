@@ -181,6 +181,19 @@ internal sealed partial class MainWindow
             Check("video preference and fallback",VideoLink.Prioritise(links,"lyrics")[0].Kind=="lyrics"&&
                 VideoLink.Prioritise(links,"visualiser")[0].Kind=="music"&&
                 VideoLink.Prioritise(links,"lyrics",links[0].Id)[0].Kind=="music");
+            Check("library view starts with video controls hidden",!nowPlaying&&videoControls.Visibility==Microsoft.UI.Xaml.Visibility.Collapsed);
+            var openingPosition=player.Position;
+            await SetNowPlaying(true,false);
+            Check("Now Playing opens without changing playback",nowPlaying&&
+                libraryMain.Visibility==Microsoft.UI.Xaml.Visibility.Collapsed&&videoControls.Visibility==Microsoft.UI.Xaml.Visibility.Visible&&
+                playingArtButton.Visibility==Microsoft.UI.Xaml.Visibility.Collapsed&&!player.IsPlaying&&Math.Abs(player.Position-openingPosition)<500);
+            await Task.Delay(350);
+            Check("Now Playing artwork fits the content area",largeArt.ActualWidth>=200&&
+                Math.Abs(largeArt.ActualWidth-largeArt.ActualHeight)<1&&
+                Math.Abs(videoPanel.Width/videoPanel.Height-16d/9)<0.01);
+            bool wasLibraryQueueVisible=queueVisible;
+            ToggleQueue();Check("Now Playing can open its own queue",nowQueueVisible&&queueVisible==wasLibraryQueueVisible);
+            ToggleQueue();Check("Now Playing queue closes independently",!nowQueueVisible&&queueVisible==wasLibraryQueueVisible);
             var savedFactory=player.CreateVideo;
             var previousItem=player.Queue[player.Index];
             var alternatives=new List<VideoStub>();
@@ -263,6 +276,10 @@ internal sealed partial class MainWindow
                 await player.SetVideoMode(false);
                 player.Queue[player.Index]=original;
             }
+            await SetNowPlaying(false);
+            Check("Now Playing returns to same library and local audio",!nowPlaying&&
+                libraryMain.Visibility==Microsoft.UI.Xaml.Visibility.Visible&&videoControls.Visibility==Microsoft.UI.Xaml.Visibility.Collapsed&&
+                playingArtButton.Visibility==Microsoft.UI.Xaml.Visibility.Visible&&!player.IsPlaying&&!player.VideoMode);
             var departure=player.Position;
             Check("seek",Math.Abs(departure-1700)<400,departure);
             await player.Next();
