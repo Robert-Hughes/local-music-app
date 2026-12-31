@@ -114,24 +114,9 @@ responses. Unsupported widgets, blocked playback and missing/failed frames
 time out and fall back to another tagged video or local audio at the retained
 position. Quality is informational; the widget chooses its own stream.
 
-An optional one-shot fullscreen request uses the widget's existing visible,
-uniquely labelled Full screen button after playback controls synchronise.
-It remains inside the native WebView2 pane, never resizes the app window,
-and does not hide any widget branding or alter unrelated controls. The
-browser may refuse an automatic click because it lacks genuine browser
-user activation. In that case playback continues unchanged and the widget's
-manual fullscreen button remains available. The adapter never retries if
-the request is refused, if the user enters fullscreen independently, or
-after the user exits fullscreen.
+Fullscreen is manual: click the X widget's Full screen control. It fills the
+native WebView2 pane without resizing the app or removing the transport bar.
 
-Fullscreen diagnostics are recorded in the desktop profile's
-`x-fullscreen.log` file (under `%LOCALAPPDATA%\Local Music\Desktop` by
-default). The JSON-lines log keeps at most 100 records/64 KiB and includes
-only a random per-source session ID, trusted widget origin, fullscreen
-control label/visibility/availability, browser user-activation state,
-native fullscreen transition, and a short-lived fullscreenerror flag.
-It does not contain the post URL, media URL, account, cookies, or unrelated
-page text. A declined request remains an optional, nonfatal action.
 **Browser-scoped pointer experiment (31 December 2026):** On an offline
 X-shaped cross-origin fixture, WebView2's normal DevTools pointer
 press/release (no user-activation override) successfully entered native
@@ -147,8 +132,9 @@ foreground WinUI window immediately entered DOM and native fullscreen.
 Consequently the pointer fallback was not integrated or deployed. Do not
 introduce global mouse movement, arbitrary coordinate clicks, or security
 overrides to force this; the normal widget fullscreen control works and
-retains the application's transport bar. The original best-effort semantic
-click and bounded diagnostics remain available. The exact host-level
+retains the application's transport bar. The failed automatic semantic click
+and its temporary diagnostics were also removed; production uses the normal
+widget button only. The exact host-level
 reason is not established; the failure is not missing browser activation,
 wrong target, media type, or native foreground state in this fixture.
 
