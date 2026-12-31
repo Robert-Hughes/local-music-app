@@ -70,6 +70,9 @@ Run the shared Rust tests independently using cargo test --manifest-path core/Ca
 
 Additional metadata formats, testing on more Android devices and future desktop support. Research only: [audio spectrum visualiser feasibility](docs/AUDIO_VISUALIZER.md).
 
+### Android release lint (31 December 2026)
+
+A full clean release build (Gradle offline `:app:clean :app:testReleaseUnitTest :app:lintRelease`) passes 55 JVM/JNI tests and Android Lint reports zero errors or warnings. The exported car/media services and artwork provider intentionally retain their runtime host/caller validation; their individually scoped lint exceptions are documented in the manifest. The pinned car host package/certificate pairs are owned by the app rather than referencing a private AndroidX sample resource. Remaining Kotlin compiler deprecations are separate from lint, and the existing tested CAL APIs are retained until compatibility can be confirmed. The new legacy voice-search intent adapter shares the existing queue/selection logic; include it in the next device/car test. This source cleanup follows the published 0.8.6/code32 Opus-only internal release.
 ## Licence
 
 MIT.
