@@ -96,9 +96,28 @@ internal sealed class PlaybackController : IDisposable
             Save();CloseVideo();engine.Clear();queue=[];order=[];index=-1;title=null;undo=null;
             shuffled=false;repeat=0;desiredPlay=false;checkpointable=false;localAudioNeedsReopen=false;
         }
+        // The initial cached snapshot may restore a queue before the fresh scan
+        // completes. Rebind changed metadata by stable path without touching
+        // queue order, navigation state, source, or playback position.
+        if(root==libraryRoot&&queue.Length>0)
+        {
+            var byPath=snapshot.Tracks.ToDictionary(t=>t.Path,StringComparer.Ordinal);
+            var updated=(Track[])queue.Clone();
+            bool changed=false;
+            for(int i=0;i<updated.Length;i++)
+                if(byPath.TryGetValue(updated[i].Path,out var fresh)&&!SameMetadata(updated[i],fresh))
+                {
+                    updated[i]=fresh;changed=true;
+                }
+            if(changed)queue=updated;
+        }
         root=libraryRoot;library=snapshot.Tracks;
         Changed?.Invoke();await Task.CompletedTask;
     });
+
+    private static bool SameMetadata(Track a,Track b)=>
+        a.Uri==b.Uri&&a.DurationMs==b.DurationMs&&a.Tags.Count==b.Tags.Count&&
+        a.Tags.All(pair=>b.Tags.TryGetValue(pair.Key,out var values)&&pair.Value.SequenceEqual(values));
 
     public Task Restore() => Run(async()=>
     {

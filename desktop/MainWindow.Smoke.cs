@@ -184,6 +184,22 @@ internal sealed partial class MainWindow
             }
             using(var brokenMp4=new MemoryStream(mock[..^1]))
                 Check("MP4 truncated atom rejected safely",Mp4Metadata.ReadFreeform(brokenMp4).Count==0);
+            // Refresh after queue restoration must not retain stale custom tags.
+            var originalSnapshot=snapshot!;
+            var originalTrack=player.Current!;
+            var originalOrder=player.Order;
+            int originalIndex=player.Index, originalOpens=player.LocalOpenCount;
+            long originalPosition=player.Position;
+            var freshTags=originalTrack.Tags.ToDictionary(x=>x.Key,x=>x.Value);
+            freshTags["VIDEOS"]=[videoJson];
+            var modifiedSnapshot=originalSnapshot with {Tracks=originalSnapshot.Tracks.Select(x=>
+                x.Path==originalTrack.Path?x with {Tags=freshTags}:x).ToArray()};
+            await player.SetLibrary(libraryRoot!,modifiedSnapshot);
+            Check("library refresh updates existing queue metadata without reopening playback",
+                player.Current!.Tag("VIDEOS")==videoJson&&player.Index==originalIndex&&
+                ReferenceEquals(player.Order,originalOrder)&&!player.IsPlaying&&
+                Math.Abs(player.Position-originalPosition)<500&&player.LocalOpenCount==originalOpens);
+            await player.SetLibrary(libraryRoot!,originalSnapshot);
             Check("YouTube URL validation",
                 YouTubeSource.VideoId("https://www.youtube.com/watch?v=AbCd_123-45&list=x")=="AbCd_123-45" &&
                 YouTubeSource.VideoId("https://youtu.be/AbCd_123-45?t=8")=="AbCd_123-45" &&
