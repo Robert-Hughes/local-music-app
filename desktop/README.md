@@ -123,6 +123,16 @@ user activation. In that case playback continues unchanged and the widget's
 manual fullscreen button remains available. The adapter never retries if
 the request is refused, if the user enters fullscreen independently, or
 after the user exits fullscreen.
+
+Fullscreen diagnostics are recorded in the desktop profile's
+`x-fullscreen.log` file (under `%LOCALAPPDATA%\Local Music\Desktop` by
+default). The JSON-lines log keeps at most 100 records/64 KiB and includes
+only a random per-source session ID, trusted widget origin, fullscreen
+control label/visibility/availability, browser user-activation state,
+native fullscreen transition, and a short-lived fullscreenerror flag.
+It does not contain the post URL, media URL, account, cookies, or unrelated
+page text. A declined request remains an optional, nonfatal action.
+
 The offline smoke runner maps the widget origin to a local silent synthetic
 fixture (all unrelated resource requests denied); it checks the origin guard,
 native HTML media controls, adapter startup, rapid command changes and mixed

@@ -26,6 +26,7 @@ internal sealed class XVideoSource(Grid panel, string profile, string id, string
     private string startupStage="not started",lastProbe="not yet attempted";
     private int probeAttempts;
     private readonly FullscreenGate fullscreen=new();
+    private readonly XFullscreenDiagnostics fullscreenLog=new(profile);
     internal string FullscreenAttemptResult {get;private set;}="not attempted";
     internal CoreWebView2Frame? OfflineWidgetFrame=>offlineFixture!=null&&frames.Count==1?frames[0]:null;
     internal string StartupDiagnostics=>$"{startupStage}; frames={frames.Count}; probes={probeAttempts}; last={lastProbe}";
@@ -69,7 +70,11 @@ internal sealed class XVideoSource(Grid panel, string profile, string id, string
             var core=web.CoreWebView2;
             // Native web fullscreen is limited to the WebView bounds; do not resize
             // or change the desktop window. A manual entry also consumes the gate.
-            core.ContainsFullScreenElementChanged+=(_,_)=>fullscreen.Observe(core.ContainsFullScreenElement);
+            core.ContainsFullScreenElementChanged+=(_,_)=>
+            {
+                fullscreen.Observe(core.ContainsFullScreenElement);
+                fullscreenLog.NativeTransition(core.ContainsFullScreenElement);
+            };
             core.IsMuted=true; // don't allow widget defaults to leak audio before synchronisation
             core.SetVirtualHostNameToFolderMapping(Host,offlineFixture??Path.Combine(AppContext.BaseDirectory,"Video"),
                 CoreWebView2HostResourceAccessKind.Deny);
@@ -164,37 +169,106 @@ internal sealed class XVideoSource(Grid panel, string profile, string id, string
     // synthetic user activation, fullscreen API bypass, or DOM restyling.
     internal const string FullscreenScript="""
         (() => {
-            if (location.origin !== 'https://platform.twitter.com' &&
-                location.origin !== 'https://platform.x.com') return 'untrusted';
-            if (document.querySelectorAll('video').length !== 1) return 'no video';
-            if (document.fullscreenElement) return 'already fullscreen';
-            if (!document.fullscreenEnabled) return 'fullscreen unavailable';
+            const origin = location.origin;
+            if (origin !== 'https://platform.twitter.com' &&
+                origin !== 'https://platform.x.com') return {result:'untrusted'};
+            const report = {
+                origin, fullscreenEnabled: document.fullscreenEnabled,
+                userActivation: navigator.userActivation?.isActive ?? null,
+                domFullscreen: !!document.fullscreenElement, fullscreenError: null,
+                controls: []
+            };
+            const result = value => ({...report,result:value});
+            if (document.querySelectorAll('video').length !== 1) return result('no video');
             const labels = new Set(['fullscreen','full screen','enter fullscreen','enter full screen']);
-            const controls = [...document.querySelectorAll('button,[role="button"]')].filter(e => {
-                const label = (e.getAttribute('aria-label') || e.getAttribute('title') || '').trim().toLowerCase();
-                if (!labels.has(label) || e.disabled || e.getAttribute('aria-disabled') === 'true' ||
-                    e.closest('[aria-hidden="true"]')) return false;
-                const style = getComputedStyle(e), rect = e.getBoundingClientRect();
-                return style.display !== 'none' && style.visibility === 'visible' &&
-                       style.opacity !== '0' && rect.width > 0 && rect.height > 0;
-            });
-            if (controls.length !== 1) return 'no unique fullscreen control';
-            controls[0].click();
-            return 'requested';
+            const like = /^(?:(?:enter|exit|toggle|leave|open|close) )?full ?screen(?: mode)?(?: (?:\((?:f|esc|escape)\)|\[(?:f|esc|escape)\]))?$/i;
+            const controls = [...document.querySelectorAll('button,[role="button"]')].map(e => {
+                const primary=(e.getAttribute('aria-label') || e.getAttribute('title') || '').trim().toLowerCase();
+                const title=(e.getAttribute('title') || '').trim().toLowerCase();
+                const label=like.test(primary)?primary:like.test(title)?title:null;
+                if (!label) return null;
+                const matchesEntryLabel=labels.has(primary);
+                const style=getComputedStyle(e), rect=e.getBoundingClientRect();
+                const disabled=!!e.disabled || e.getAttribute('aria-disabled') === 'true';
+                const visible=!e.closest('[aria-hidden="true"]') && style.display !== 'none' &&
+                    style.visibility === 'visible' && style.opacity !== '0' && rect.width>0 && rect.height>0;
+                return {e,label,disabled,visible,matchesEntryLabel};
+            }).filter(Boolean);
+            report.controls=controls.slice(0,8).map(({label,disabled,visible,matchesEntryLabel})=>({label,disabled,visible,matchesEntryLabel}));
+            if (document.fullscreenElement) return result('already fullscreen');
+            if (!document.fullscreenEnabled) return result('fullscreen unavailable');
+            const enter=controls.filter(c=>c.matchesEntryLabel);
+            const available=enter.filter(c=>!c.disabled&&c.visible);
+            if (enter.length===0) return result('button not found');
+            if (available.length===0) {
+                if (enter.every(c=>c.disabled)) return result('button disabled');
+                if (enter.every(c=>!c.visible)) return result('button hidden');
+                return result('button hidden or disabled');
+            }
+            if (available.length!==1) return result('multiple enabled fullscreen controls');
+            // Keep only a short-lived boolean from the native event. Do not
+            // fetch the event target, message, URL or any other page content.
+            const key=Symbol.for('LocalMusic.X.FullscreenDiagnostic');
+            const state={error:false};
+            window[key]=state;
+            const onError=()=>state.error=true;
+            document.addEventListener('fullscreenerror',onError,true);
+            setTimeout(()=>document.removeEventListener('fullscreenerror',onError,true),2500);
+            setTimeout(()=>{if(window[key]===state)delete window[key];},5000);
+            try { available[0].e.click(); return result('requested'); }
+            catch { return result('click failed'); }
+        })()
+        """;
+
+    internal const string FullscreenOutcomeScript="""
+        (() => {
+            const origin=location.origin;
+            if (origin !== 'https://platform.twitter.com' &&
+                origin !== 'https://platform.x.com') return {result:'untrusted'};
+            const state=window[Symbol.for('LocalMusic.X.FullscreenDiagnostic')];
+            return {result:'after request',origin,fullscreenEnabled:document.fullscreenEnabled,
+                    userActivation:navigator.userActivation?.isActive??null,
+                    domFullscreen:!!document.fullscreenElement,fullscreenError:state?.error??null};
         })()
         """;
 
     async Task TryFullscreen(CoreWebView2Frame frame,CancellationToken token)
     {
         if(finished||view?.CoreWebView2 is not {} core||!fullscreen.TryBegin(core.ContainsFullScreenElement))return;
+        XFullscreenDiagnostics.Report report;
         try
         {
             var json=await frame.ExecuteScriptAsync(FullscreenScript).AsTask(token).WaitAsync(TimeSpan.FromSeconds(1),token);
-            FullscreenAttemptResult=JsonSerializer.Deserialize<string>(json)??"unavailable";
+            report=XFullscreenDiagnostics.Parse(json);
         }
         // Browser fullscreen may require a real click, or the provider may
         // change the control. This optional attempt must never fail playback.
-        catch(Exception){FullscreenAttemptResult="unavailable";}
+        catch(Exception){report=new("unavailable",null,null,null,null,null,null);}
+        FullscreenAttemptResult=report.Result??"unavailable";
+        if(finished)return;
+        fullscreenLog.Attempt(report,core.ContainsFullScreenElement);
+        if(report.Result=="requested")_=ObserveFullscreenOutcome(frame,token);
+    }
+
+    async Task ObserveFullscreenOutcome(CoreWebView2Frame frame,CancellationToken token)
+    {
+        try
+        {
+            // Observe asynchronously, without delaying transport or attempting
+            // another click. A replaced frame is never inspected by this task.
+            await Task.Delay(1800,token);
+            if(finished||view?.CoreWebView2 is not {} core)return;
+            var report=frame.IsDestroyed()!=0?new XFullscreenDiagnostics.Report("unavailable",null,null,null,null,null,null):
+                XFullscreenDiagnostics.Parse(await frame.ExecuteScriptAsync(FullscreenOutcomeScript).AsTask(token)
+                    .WaitAsync(TimeSpan.FromSeconds(1),token));
+            if(!finished)fullscreenLog.Outcome(report,core.ContainsFullScreenElement);
+        }
+        catch(OperationCanceledException){}
+        catch(Exception)
+        {
+            if(!finished&&view?.CoreWebView2 is {} core)
+                fullscreenLog.Outcome(new("unavailable",null,null,null,null,null,null),core.ContainsFullScreenElement);
+        }
     }
     internal sealed record Sample(double Position,double Duration,bool Paused,bool Ended,bool Seeking,
         int Ready,double Volume,bool Muted,int Height,int Error);

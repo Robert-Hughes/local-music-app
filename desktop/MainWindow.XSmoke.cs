@@ -65,7 +65,7 @@ internal sealed partial class MainWindow
         var guard=await browser.CoreWebView2.ExecuteScriptAsync(XVideoSource.Script(true,true,1000,50,false));
         check("X origin guard rejects non-widget top frame",guard=="null",guard);
         var fullscreenGuard=await browser.CoreWebView2.ExecuteScriptAsync(XVideoSource.FullscreenScript);
-        check("X fullscreen origin guard rejects non-widget top frame",fullscreenGuard=="\"untrusted\"",fullscreenGuard);
+        check("X fullscreen origin guard rejects non-widget top frame",XFullscreenDiagnostics.Parse(fullscreenGuard).Result=="untrusted",fullscreenGuard);
         var attempted=await WaitFor(()=>source.FullscreenAttemptResult!="not attempted");
         var frame=source.OfflineWidgetFrame;
         check("X fullscreen made a single semantic-control attempt",
@@ -91,8 +91,21 @@ internal sealed partial class MainWindow
             // may do this internally or when the user presses Escape.
             await frame.ExecuteScriptAsync("document.body.dataset.mode='normal'; document.querySelector('button').setAttribute('aria-label','Exit full screen');");
             var noControl=await frame.ExecuteScriptAsync(XVideoSource.FullscreenScript);
-            check("X fullscreen refuses exit or missing controls",noControl=="\"no unique fullscreen control\"",noControl);
+            check("X fullscreen refuses exit or missing controls",XFullscreenDiagnostics.Parse(noControl).Result=="button not found",noControl);
+            await frame.ExecuteScriptAsync("document.querySelector('button').setAttribute('aria-label','Full screen (f)');");
+            var shortcut=XFullscreenDiagnostics.Parse(await frame.ExecuteScriptAsync(XVideoSource.FullscreenScript));
+            check("Fullscreen diagnostics record shortcut labels without broadening click eligibility",
+                shortcut.Result=="button not found"&&shortcut.Controls is [{Label:"full screen (f)",MatchesEntryLabel:false}],shortcut);
             await frame.ExecuteScriptAsync("document.querySelector('button').setAttribute('aria-label','Full screen');");
+            await frame.ExecuteScriptAsync("document.querySelector('button').disabled=true;");
+            var disabled=XFullscreenDiagnostics.Parse(await frame.ExecuteScriptAsync(XVideoSource.FullscreenScript));
+            check("Fullscreen diagnostic distinguishes disabled button",
+                disabled.Result=="button disabled"&&disabled.Controls is [{Disabled:true,Visible:true}],disabled);
+            await frame.ExecuteScriptAsync("document.querySelector('button').disabled=false; document.querySelector('button').style.display='none';");
+            var hidden=XFullscreenDiagnostics.Parse(await frame.ExecuteScriptAsync(XVideoSource.FullscreenScript));
+            check("Fullscreen diagnostic distinguishes hidden button",
+                hidden.Result=="button hidden"&&hidden.Controls is [{Disabled:false,Visible:false}],hidden);
+            await frame.ExecuteScriptAsync("document.querySelector('button').style.display='';");
         }
         var fullscreenGate=new XVideoSource.FullscreenGate();
         fullscreenGate.Observe(true);fullscreenGate.Observe(false);
@@ -116,5 +129,39 @@ internal sealed partial class MainWindow
                 doc.RootElement.GetProperty("clicks").GetInt32()==1&&
                 doc.RootElement.GetProperty("mode").GetString()=="normal",after);
         }
+        // The outcome is asynchronous so logging does not delay the controls.
+        string logPath=Path.Combine(dir,"sourceprofile",XFullscreenDiagnostics.Filename);
+        string[] records=[];
+        var logged=await WaitFor(()=>
+        {
+            if(File.Exists(logPath))records=File.ReadAllLines(logPath);
+            return records.Length>=2;
+        });
+        var logRows=records.Select(line=>JsonDocument.Parse(line)).ToArray();
+        try
+        {
+            var attemptRows=logRows.Where(row=>row.RootElement.GetProperty("kind").GetString()=="attempt").ToArray();
+            var outcomeRows=logRows.Where(row=>row.RootElement.GetProperty("kind").GetString()=="outcome").ToArray();
+            var attempt=attemptRows.Length==1?attemptRows[0].RootElement.GetProperty("report"):default;
+            var outcome=outcomeRows.Length==1?outcomeRows[0].RootElement.GetProperty("report"):default;
+            check("Scoped fullscreen log records exact request, origin, activation and candidate",
+                logged&&attemptRows.Length==1&&attempt.GetProperty("result").GetString()=="requested"&&
+                attempt.GetProperty("origin").GetString()=="https://platform.twitter.com"&&
+                attempt.GetProperty("fullscreenEnabled").GetBoolean()&&!attempt.GetProperty("userActivation").GetBoolean()&&
+                attempt.GetProperty("controls").GetArrayLength()==1&&
+                attempt.GetProperty("controls")[0].GetProperty("label").GetString()=="full screen",records);
+            check("Fullscreen log captures browser rejection and unchanged native state",
+                logged&&outcomeRows.Length==1&&outcome.GetProperty("fullscreenError").GetBoolean()&&
+                !outcomeRows[0].RootElement.GetProperty("nativeFullscreen").GetBoolean(),records);
+        }
+        finally {foreach(var row in logRows)row.Dispose();}
+        var bounded=new XFullscreenDiagnostics(Path.Combine(dir,"bounded-log"));
+        for(int i=0;i<110;i++)bounded.NativeTransition(i%2==0);
+        var boundedPath=Path.Combine(dir,"bounded-log",XFullscreenDiagnostics.Filename);
+        check("Fullscreen diagnostics cap history and capture native entry/exit",
+            File.ReadAllLines(boundedPath).Length==XFullscreenDiagnostics.MaxRecords&&
+            new FileInfo(boundedPath).Length<=XFullscreenDiagnostics.MaxBytes&&
+            File.ReadAllText(boundedPath).Contains("Native fullscreen entered")&&
+            File.ReadAllText(boundedPath).Contains("Native fullscreen exited"),null);
     }
 }
