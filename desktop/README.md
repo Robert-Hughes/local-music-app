@@ -132,6 +132,25 @@ control label/visibility/availability, browser user-activation state,
 native fullscreen transition, and a short-lived fullscreenerror flag.
 It does not contain the post URL, media URL, account, cookies, or unrelated
 page text. A declined request remains an optional, nonfatal action.
+**Browser-scoped pointer experiment (31 December 2026):** On an offline
+X-shaped cross-origin fixture, WebView2's normal DevTools pointer
+press/release (no user-activation override) successfully entered native
+in-pane fullscreen in a standalone WinForms host without moving the OS
+cursor or changing window bounds. The same verified semantic button and
+geometry in the production WinUI 3 WebView2 control behaved differently.
+With a local generated silent H.264 video, the click reached the button
+as trusted, browser user activation was active, fullscreen was enabled,
+document focus was true, and the exact native test window was foreground;
+nevertheless the fullscreen promise rejected with TypeError: not granted.
+A normal physical/UI-automation click on the same button in the same
+foreground WinUI window immediately entered DOM and native fullscreen.
+Consequently the pointer fallback was not integrated or deployed. Do not
+introduce global mouse movement, arbitrary coordinate clicks, or security
+overrides to force this; the normal widget fullscreen control works and
+retains the application's transport bar. The original best-effort semantic
+click and bounded diagnostics remain available. The exact host-level
+reason is not established; the failure is not missing browser activation,
+wrong target, media type, or native foreground state in this fixture.
 
 The offline smoke runner maps the widget origin to a local silent synthetic
 fixture (all unrelated resource requests denied); it checks the origin guard,
