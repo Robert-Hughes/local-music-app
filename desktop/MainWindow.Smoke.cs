@@ -228,6 +228,24 @@ internal sealed partial class MainWindow
                 YouTubeSource.VideoId("file:///AbCd_123-45")==null);
             var sample=player.Current! with {Tags=new Dictionary<string,List<string>>{
                 ["VIDEOS"]=["""[{"kind":"music","url":"https://youtu.be/AbCd_123-45"},null,{"kind":"live","url":"https://youtu.be/AbCd_123-46"},{"kind":"lyrics","url":"https://youtu.be/AbCd_123-47"}]"""]}};
+            Check("X canonical URL validation",
+                XVideoSource.VideoId("https://x.com/Test_Account/status/12345?s=20")=="x:test_account/12345" &&
+                XVideoSource.VideoId("https://www.twitter.com/test_account/status/12345/")=="x:test_account/12345" &&
+                XVideoSource.VideoId("https://x.com.invalid/test/status/12345")==null &&
+                XVideoSource.VideoId("https://x.com@invalid.test/test/status/12345")==null &&
+                XVideoSource.VideoId("https://x.com:123/test/status/12345")==null &&
+                XVideoSource.VideoId("http://x.com/test/status/12345")==null &&
+                XVideoSource.VideoId("https://x.com/test/status/12345/video/1")==null &&
+                XVideoSource.VideoId("https://x.com/test/status/abc")==null);
+            var mixed=sample with {Tags=new Dictionary<string,List<string>>{
+                ["VIDEOS"]=["""[{"kind":"music","url":"https://x.com/Test_Account/status/12345"},{"kind":"music","url":"https://twitter.com/test_account/status/12345"},{"kind":"lyrics","url":"https://youtu.be/AbCd_123-47"}]"""]}};
+            var mixedLinks=VideoLink.Read(mixed);
+            Check("X and YouTube links share ordering and deduplication",
+                mixedLinks.Length==2&&mixedLinks[0].IsX&&!mixedLinks[1].IsX&&
+                VideoLink.Prioritise(mixedLinks,"lyrics")[0]==mixedLinks[1]);
+            Check("X quality label doesn't claim YouTube quality",
+                QualityTooltip("1080p",true)=="X quality: 1080p");
+            await TestXSource(Check);
             var badgeRow=new TrackRow(sample,0,0);
             var emptyBadgeRow=new TrackRow(sample with {Tags=new Dictionary<string,List<string>>()},0,0);
             var invalidBadgeRow=new TrackRow(sample with {Tags=new Dictionary<string,List<string>>{
@@ -375,6 +393,17 @@ internal sealed partial class MainWindow
                 Check("explained embed failure reaches visible status and returns to local audio",!player.ShowingVideo&&!player.IsPlaying&&
                     status.Text.Contains("YouTube error 150: the video owner does not allow embedded playback")&&status.Text.Contains("Using local audio."),status.Text);
                 await player.SetVideoMode(false);
+                await player.SetVideoMode(true);
+                player.Queue[player.Index]=mixed;
+                await player.ChooseVideo("music",mixedLinks[0].Id);
+                Check("mixed-provider selection uses X first",player.ActiveLink==mixedLinks[0]);
+                alternatives[^1].Seek(1900);
+                alternatives[^1].Reject("X widget did not allow playback");
+                await Task.Delay(200);
+                Check("X failure falls back to YouTube at retained position",
+                    player.ActiveLink==mixedLinks[1]&&player.Position==1900);
+                await player.SetVideoMode(false);
+                player.Queue[player.Index]=sample;
                 await player.SetVideoMode(true);
                 if(Environment.GetEnvironmentVariable("LOCAL_MUSIC_HANDOVER_PROBE")=="1")
                 {

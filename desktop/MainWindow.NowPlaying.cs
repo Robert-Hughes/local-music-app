@@ -94,8 +94,8 @@ internal sealed partial class MainWindow
     {
         if(nowPlayingView is null)return;
         largeArt.Visibility=player.ShowingVideo?Visibility.Collapsed:Visibility.Visible;
-        nowMediaLabel.Text=player.ShowingVideo?"VIDEO MODE":"ALBUM ART";
-        var qualityTip=player.ShowingVideo?QualityTooltip(player.VideoQuality):null;
+        nowMediaLabel.Text=player.ShowingVideo?(player.ActiveLink?.IsX==true?"VIDEO MODE · X":"VIDEO MODE"):"ALBUM ART";
+        var qualityTip=player.ShowingVideo?QualityTooltip(player.VideoQuality,player.ActiveLink?.IsX==true):null;
         if(qualityTip!=lastQualityTip)
         {
             lastQualityTip=qualityTip;
@@ -106,7 +106,9 @@ internal sealed partial class MainWindow
         if(player.ShowingVideo)nowPlayingStatus.Text="";
     }
 
-    internal static string QualityTooltip(string? quality)=>quality is null or "" or "auto" or "default"
+    internal static string QualityTooltip(string? quality,bool isX=false)=>isX
+        ? "X quality: "+(quality??"Auto (resolution not yet reported)")
+        :quality is null or "" or "auto" or "default"
         ?"YouTube quality: Auto (resolution not yet reported)"
         :"YouTube quality: "+(quality switch
     {

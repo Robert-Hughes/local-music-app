@@ -6,6 +6,7 @@ namespace LocalMusic.Desktop;
 
 internal sealed record VideoLink(string Kind,string Id)
 {
+    public bool IsX=>XVideoSource.IsId(Id);
     public static string Label(string kind)=>kind switch
     {
         "music"=>"Music video","lyrics"=>"Lyrics","visualiser"=>"Visualiser",_=>"Track order"
@@ -18,7 +19,7 @@ internal sealed record VideoLink(string Kind,string Id)
         void Add(string? kind,string? url)
         {
             if(kind is not ("music" or "lyrics" or "visualiser") || url is null)return;
-            if(YouTubeSource.VideoId(url) is string id && !links.Any(l=>l.Id==id))
+            if((YouTubeSource.VideoId(url)??XVideoSource.VideoId(url)) is string id && !links.Any(l=>l.Id==id))
                 links.Add(new(kind,id));
         }
         var data=track.Tag("VIDEOS");
@@ -71,6 +72,7 @@ internal sealed partial class MainWindow
             var label=VideoLink.Label(link.Kind);
             var versions=links.Where(x=>x.Kind==link.Kind).ToArray();
             if(versions.Length>1)label+=" "+(Array.IndexOf(versions,link)+1);
+            if(link.IsX)label+=" (X)";
             var item=new ToggleMenuFlyoutItem{Text=label,IsChecked=link==player.ActiveLink};
             item.Click+=async(_,_)=>{nowVideoPreferred=true;await player.ChooseVideo(link.Kind,link.Id);};
             menu.Items.Add(item);

@@ -100,8 +100,25 @@ starting playback or extracting media URLs. It discovered a real HTML5 video in
 a child frame on the widget's own origin, with its usual play/pause methods,
 currentTime and volume properties. Ordinary page JavaScript cannot access a
 cross-origin frame; WebView2's documented CoreWebView2Frame.ExecuteScriptAsync
-can run script in the frame. This is a feasibility finding, not validated
-playback integration. A future adapter must respect the widget's restrictions,
-keep security/origin handling narrow, prefer supported controls, fall back to
-local audio on failure, and never scrape stream URLs or download external media.
+can run script in the frame.
+
+The experimental desktop adapter now accepts canonical HTTPS X/Twitter post URLs
+in the existing VIDEOS metadata, alongside YouTube links. It uses the official
+video-only widget in a local WebView2 page. Only the exact widget frame origins
+(platform.twitter.com or platform.x.com) may be queried, and only when they
+contain exactly one HTML5 video. Standard media controls and position/duration,
+volume, mute, and decoded frame height are used; no media URLs, credentials or
+stream data are read. The source initially remains browser-muted while it
+confirms the requested position, playback and gain, and discards stale command
+responses. Unsupported widgets, blocked playback and missing/failed frames
+time out and fall back to another tagged video or local audio at the retained
+position. Quality is informational; the widget chooses its own stream.
+
+The offline smoke runner maps the widget origin to a local silent synthetic
+fixture (all unrelated resource requests denied); it checks the origin guard,
+native HTML media controls, adapter startup, rapid command changes and mixed
+provider fallback without fetching any external media. The live X widget has
+not been playback-tested. As X has no supported transport API, the adapter is
+a best-effort prototype: site updates or the provider's playback restrictions
+may break it, in which case ordinary local playback continues.
 See https://publish.x.com/ and the Microsoft CoreWebView2Frame API reference.

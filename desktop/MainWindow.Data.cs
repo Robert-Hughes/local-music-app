@@ -367,7 +367,7 @@ internal sealed partial class MainWindow
         UpdateVolume();
         videoOptions.SetSelected(player.VideoMode);
         string hint=player.VideoMode?(player.ShowingVideo?"Return to local audio":"Video mode on · using local audio")
-            :"Enable YouTube music videos";
+            :"Enable music videos";
         if(player.ActiveLink is {} active)hint=VideoLink.Label(active.Kind)+" · "+hint;
         ToolTipService.SetToolTip(videoButton,hint);
         ToolTipService.SetToolTip(videoOptions,"Choose video for this track");
