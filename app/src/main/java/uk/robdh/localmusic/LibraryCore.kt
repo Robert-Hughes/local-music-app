@@ -19,6 +19,7 @@ data class MusicList(val name: String, val tracks: List<Track>, val missing: Lis
 /** Thin platform adapter: shared core/ owns parsing, matching and ordering policies. */
 object LibraryCore {
     fun readFlac(stream:InputStream):Pair<Tags,Long> = NativeCore.readFlac(stream)
+    fun readOpus(stream:InputStream):Pair<Tags,Long> = NativeCore.readOpus(stream)
 
     fun playlist(name:String,location:String,content:String,tracks:List<Track>):MusicList =
         NativeCore.call<CorePlaylist>("playlist_paths","name" to name,"location" to location,

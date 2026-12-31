@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$Executable,[switch]$SkipSmtc)
+param([string]$Executable,[switch]$SkipSmtc,[string]$OpusEncoder)
 $ErrorActionPreference='Stop'
 $desktop=Split-Path $PSScriptRoot -Parent
 $exe=if($Executable){(Resolve-Path $Executable).Path}else{Join-Path $desktop 'bin\x64\Release\net10.0-windows10.0.26100.0\win-x64\LocalMusic.Desktop.exe'}
@@ -8,7 +8,7 @@ $test=Join-Path $desktop ('build\tests\'+[guid]::NewGuid().ToString('N'))
 $fixture=Join-Path $test 'fixture'
 $profile=Join-Path $test 'profile'
 $null=New-Item -ItemType Directory $test -Force
-& (Join-Path $PSScriptRoot 'NewFixture.ps1') -Folder $fixture
+& (Join-Path $PSScriptRoot 'NewFixture.ps1') -Folder $fixture -OpusEncoder $OpusEncoder
 $report=Join-Path $test 'smoke.json'
 $restore=Join-Path $test 'restore.json'
 function Start-MusicTest([string]$mode,[string]$file){

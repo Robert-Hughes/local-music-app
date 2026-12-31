@@ -4,7 +4,7 @@ A local-first music player with a shared Rust core and native platform frontends
 
 ## Shared architecture (0.8)
 
-The [Rust core](core/README.md) implements FLAC metadata parsing, portable root-relative track identities, M3U resolution, generated playlists, sidecar/folder-art selection, search indexes, snapshot compatibility, playback checkpoint resolution and race arbitration, shuffle/navigation, and skip-undo rules. It does not perform filesystem discovery, permissions, audio decoding/playback or UI work. Android keeps SAF, non-FLAC platform metadata, ExoPlayer, MediaSession and Android Auto as adapters. The same core is available through an in-process, versioned C ABI for native desktop frontends. JNI is a thin adapter, not a service or network RPC. The Android caches and prior playback preference keys remain compatible with 0.7.9.
+The [Rust core](core/README.md) implements native FLAC and Ogg Opus metadata parsing, portable root-relative track identities, M3U resolution, generated playlists, sidecar/folder-art selection, search indexes, snapshot compatibility, playback checkpoint resolution and race arbitration, shuffle/navigation, and skip-undo rules. It does not perform filesystem discovery, permissions, audio decoding/playback or UI work. Android keeps SAF, non-FLAC platform metadata, ExoPlayer, MediaSession and Android Auto as adapters. The same core is available through an in-process, versioned C ABI for native desktop frontends. JNI is a thin adapter, not a service or network RPC. The Android caches and prior playback preference keys remain compatible with 0.7.9.
 
 Large collection search uses a bounded native index created once per immutable track sequence; subsequent keystrokes send only query/filter parameters. Periodic checkpoints reuse the current Media3 timeline's queue and permutation rather than serializing the library on every tick. Shuffle all uses a shared seeded permutation and starts at its first track; the Android engine traverses the exact supplied ordering.
 
@@ -73,3 +73,4 @@ Additional metadata formats, testing on more Android devices and future desktop 
 ## Licence
 
 MIT.
+Native Ogg Opus (.opus) retains the original compressed packets from an Opus source without conversion to another codec. Windows and Android share the Rust Vorbis-comment and granule-duration parser, with native playback and art handled by the platform. The local playlist generator uses the same custom tags for Opus and FLAC. Desktop tests can include a synthetic silent Opus fixture via `desktop/scripts/Test.ps1 -OpusEncoder <ffmpeg.exe>`; the JNI and Rust tests cover tags and malformed headers without using recorded music.

@@ -1,4 +1,4 @@
-use crate::{call, flac, model::Snapshot, snapshot};
+use crate::{call, flac, model::Snapshot, opus, snapshot};
 use jni::{
     JNIEnv,
     objects::{JByteArray, JObject, JString, JValue},
@@ -212,5 +212,29 @@ pub extern "system" fn Java_uk_robdh_localmusic_NativeCore_nativeReadFlac<'local
         Ok(Ok(result)) => output(env, result),
         Ok(Err(e)) => Err(e),
         Err(_) => Err("Native FLAC reader panicked".into()),
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_uk_robdh_localmusic_NativeCore_nativeReadOpus<'local>(
+    mut env: JNIEnv<'local>,
+    _: JObject<'local>,
+    stream: JObject<'local>,
+) -> jstring {
+    // Keep Java local references tied to this native call and release them on return.
+    let result = catch_unwind(AssertUnwindSafe(|| -> Result<Vec<u8>, String> {
+        let buffer = env.new_byte_array(8192).map_err(|e| e.to_string())?;
+        let mut reader = JavaReader {
+            env: &mut env,
+            stream,
+            buffer,
+        };
+        let (tags, duration) = opus::read_opus(&mut reader).map_err(|e| e.to_string())?;
+        serde_json::to_vec(&json!({"tags":tags,"durationMs":duration})).map_err(|e| e.to_string())
+    }));
+    run(&mut env, ptr::null_mut(), |env| match result {
+        Ok(Ok(result)) => output(env, result),
+        Ok(Err(e)) => Err(e),
+        Err(_) => Err("Native Opus reader panicked".into()),
     })
 }

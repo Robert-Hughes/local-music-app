@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Folder)
+param([Parameter(Mandatory=$true)][string]$Folder,[string]$OpusEncoder)
 $ErrorActionPreference = 'Stop'
 if(Test-Path -LiteralPath $Folder){throw "Fixture destination already exists: $Folder"}
 New-Item -ItemType Directory -Path $Folder | Out-Null
@@ -24,6 +24,12 @@ function New-SilentWav([string]$Path) {
 }
 New-SilentWav (Join-Path $Folder 'First.wav')
 New-SilentWav (Join-Path $Folder 'Second.wav')
+if($OpusEncoder){
+    $opus=Join-Path $Folder 'Synthetic.opus'
+    & $OpusEncoder -nostdin -v error -i (Join-Path $Folder 'First.wav') -c:a libopus -b:a 64k -metadata 'TITLE=Synthetic Opus' -metadata 'ARTIST=Fixture' -metadata 'RATING=3' -metadata 'ADDED=2026-12-31T12:00:00Z' -metadata 'VIDEOS=[]' $opus
+    if($LASTEXITCODE -ne 0){throw 'Synthetic Opus encoder failed'}
+    [IO.File]::WriteAllText((Join-Path $Folder 'OpusFixture.m3u'),"#EXTM3U`r`nSynthetic.opus`r`n",[Text.UTF8Encoding]::new($false))
+}
 [IO.File]::WriteAllText((Join-Path $Folder 'Fixture.m3u'),"#EXTM3U`r`nSecond.wav`r`nFirst.wav`r`nSecond.wav`r`n",[Text.UTF8Encoding]::new($false))
 [IO.File]::WriteAllLines((Join-Path $Folder "LongList.m3u8"),@("#EXTM3U")+@(0..980 | ForEach-Object {if($_%2){ "First.wav" } else { "Second.wav" }}),[Text.UTF8Encoding]::new($false))
 Add-Type -AssemblyName System.Drawing

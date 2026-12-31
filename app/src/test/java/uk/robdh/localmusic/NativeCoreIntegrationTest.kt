@@ -17,6 +17,24 @@ class NativeCoreIntegrationTest {
     private fun ms(nanos:Long)=nanos/1_000_000.0
     private fun median(times:List<Long>)=ms(times.sorted()[times.size/2])
 
+    @Test fun nativeOpusReadsTagsAndDurationThroughJni() {
+        fun le(value:Long,bytes:Int)=ByteArray(bytes){i -> ((value shr (i*8)) and 255).toByte()}
+        fun text(value:String)=le(value.toByteArray().size.toLong(),4)+value.toByteArray()
+        fun page(sequence:Int,flags:Int,granule:Long,body:ByteArray):ByteArray {
+            require(body.size<255)
+            return "OggS".toByteArray()+byteArrayOf(0,flags.toByte())+le(granule,8)+le(1,4)+
+                le(sequence.toLong(),4)+ByteArray(4)+byteArrayOf(1,body.size.toByte())+body
+        }
+        val head="OpusHead".toByteArray()+byteArrayOf(1,2)+le(312,2)+le(48000,4)+ByteArray(3)
+        val tags="OpusTags".toByteArray()+text("test")+le(3,4)+text("TITLE=Fixture")+text("RATING=3")+text("VIDEOS=[]")
+        val bytes=page(0,2,0,head)+page(1,0,0,tags)+page(2,4,96312,byteArrayOf(1,2))
+        val (metadata,duration)=LibraryCore.readOpus(ByteArrayInputStream(bytes))
+        assertEquals(listOf("Fixture"),metadata["TITLE"])
+        assertEquals(listOf("3"),metadata["RATING"])
+        assertEquals(listOf("[]"),metadata["VIDEOS"])
+        assertEquals(2000L,duration)
+    }
+
     @Test fun cachedNativeSearchMatchesLegacyFilterAndMeasuresHotQueries() {
         val tracks=synthetic(1500)
         NativeCore.clearSearchIndexes()

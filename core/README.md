@@ -9,7 +9,7 @@ storage locations and UI. The Rust library never opens a user file by an arbitra
 ## C ABI v1 (Windows C#/other hosts)
 
 See [include/local_music_core.h](include/local_music_core.h). The exported symbols
-are `lm_core_abi_version`, `lm_core_call_v1`, `lm_core_read_flac_v1`,
+are `lm_core_abi_version`, `lm_core_call_v1`, `lm_core_read_flac_v1`, `lm_core_read_opus_v1`,
 and `lm_core_free_buffer_v1`. No Rust-owned struct layout is exposed other than
 the two-field C buffer. Check ABI version = **1** before calling. On 64-bit .NET,
 marshal `size_t` as `nuint`, pointers as `IntPtr`; use Cdecl. Pass UTF-8 byte
@@ -27,7 +27,7 @@ For FLAC, a platform adapter can stream a seekable or nonseekable file into
 Return the number of bytes written, 0 at EOF or -1 on error. Keep the delegate,
 file and GCHandle/context rooted until return. Never allow a managed exception to
 cross the native boundary. Return value is `{"tags":{"TITLE":["..."]},"durationMs":12345}`.
-Only metadata is parsed, never audio. Unknown metadata blocks are skipped.
+Only metadata is parsed, never audio. Unknown metadata blocks are skipped. The new Opus reader uses the same callback and JSON contract: Ogg OpusHead/OpusTags are read across laced pages, embedded picture comments omitted from snapshots, and the duration is computed from the end-of-stream granule minus pre-skip. Compressed audio pages are skipped. One logical Opus stream per recording is supported.
 
 ### JSON contract
 
@@ -143,4 +143,4 @@ Project build output can be set with `--target-dir core/build/cargo` and a
 process-scoped `CARGO_BUILD_BUILD_DIR` to avoid overriding system Cargo configuration.
 The Android Gradle build compiles the same core for the configured ABIs using the
 installed Android NDK and packages the resulting shared libraries. JNI wrappers
-also expose binary cache encode/decode and streaming FLAC input without base64.
+also expose binary cache encode/decode and streaming native FLAC and Ogg Opus input without base64.

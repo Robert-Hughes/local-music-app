@@ -1,3 +1,4 @@
+use local_music_core::opus;
 use local_music_core::{
     call, dispatch,
     flac::{self, Reader},
@@ -578,4 +579,69 @@ fn mono_artwork_is_separate_and_snapshot_v3_roundtrips() {
     let bytes = snapshot::encode("root", &snap).unwrap();
     assert_eq!(i32::from_be_bytes(bytes[..4].try_into().unwrap()), 3);
     assert_eq!(snapshot::decode(&bytes, "root").unwrap(), snap);
+}
+
+fn ogg_page(sequence: u32, flags: u8, granule: u64, lacing: &[u8], data: &[u8]) -> Vec<u8> {
+    assert_eq!(
+        lacing.iter().map(|&n| n as usize).sum::<usize>(),
+        data.len()
+    );
+    let mut page = b"OggS".to_vec();
+    page.extend_from_slice(&[0, flags]);
+    page.extend_from_slice(&granule.to_le_bytes());
+    page.extend_from_slice(&123u32.to_le_bytes());
+    page.extend_from_slice(&sequence.to_le_bytes());
+    page.extend_from_slice(&[0; 4]); // checksum is irrelevant to metadata parsing
+    page.push(lacing.len() as u8);
+    page.extend_from_slice(lacing);
+    page.extend_from_slice(data);
+    page
+}
+fn synthetic_opus() -> Vec<u8> {
+    let mut head = b"OpusHead".to_vec();
+    head.extend_from_slice(&[1, 2]);
+    head.extend_from_slice(&312u16.to_le_bytes());
+    head.extend_from_slice(&48_000u32.to_le_bytes());
+    head.extend_from_slice(&[0, 0, 0]);
+    let mut tags = b"OpusTags".to_vec();
+    let large = format!("METADATA_BLOCK_PICTURE={}", "a".repeat(300));
+    tags.extend_from_slice(&comments(&[
+        "TITLE=Test",
+        "RATING=3",
+        "VIDEOS=[]",
+        "SEASON=Christmas",
+        &large,
+    ]));
+    let mut data = ogg_page(0, 2, 0, &[19], &head);
+    data.extend_from_slice(&ogg_page(1, 0, 0, &[255], &tags[..255]));
+    data.extend_from_slice(&ogg_page(
+        2,
+        1,
+        0,
+        &[(tags.len() - 255) as u8],
+        &tags[255..],
+    ));
+    data.extend_from_slice(&ogg_page(3, 4, 96_312, &[4], &[1, 2, 3, 4]));
+    data
+}
+#[test]
+fn opus_reads_continued_comments_and_uses_granule_minus_preskip() {
+    let file = synthetic_opus();
+    let (tags, duration) = opus::read_opus(&mut Reader(file.as_slice())).unwrap();
+    assert_eq!(duration, 2000);
+    assert_eq!(tags["TITLE"], vec!["Test"]);
+    assert_eq!(tags["RATING"], vec!["3"]);
+    assert_eq!(tags["VIDEOS"], vec!["[]"]);
+    assert_eq!(tags["SEASON"], vec!["Christmas"]);
+    assert!(!tags.contains_key("METADATA_BLOCK_PICTURE"));
+}
+#[test]
+fn opus_rejects_non_ogg_truncation_and_bad_continuation() {
+    assert!(opus::read_opus(&mut Reader(&b"bad!"[..])).is_err());
+    let mut file = synthetic_opus();
+    file.pop();
+    assert!(opus::read_opus(&mut Reader(file.as_slice())).is_err());
+    let mut file = synthetic_opus();
+    file[28 + 19 + 5] = 1;
+    assert!(opus::read_opus(&mut Reader(file.as_slice())).is_err());
 }

@@ -4,6 +4,7 @@ pub mod flac;
 mod jni_bridge;
 pub mod library;
 pub mod model;
+pub mod opus;
 pub mod playback;
 pub mod search_index;
 pub mod snapshot;

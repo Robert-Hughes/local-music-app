@@ -1,4 +1,4 @@
-use crate::{ABI_VERSION, MAX_REQUEST, call, flac};
+use crate::{ABI_VERSION, MAX_REQUEST, call, flac, opus};
 use serde_json::json;
 use std::{
     ffi::c_void,
@@ -118,6 +118,25 @@ pub unsafe extern "C" fn lm_core_read_flac_v1(
         execute(out, || {
             let read = reader.ok_or_else(|| "Missing reader".to_owned())?;
             let (tags, duration) = flac::read_flac(&mut CallbackReader { read, context })
+                .map_err(|e| e.to_string())?;
+            serde_json::to_vec(&json!({"tags":tags,"durationMs":duration}))
+                .map_err(|e| e.to_string())
+        })
+    }
+}
+
+/// # Safety
+/// Reader/context follow the same contract as lm_core_read_flac_v1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lm_core_read_opus_v1(
+    reader: Option<ReadCallback>,
+    context: *mut c_void,
+    out: *mut LmBuffer,
+) -> i32 {
+    unsafe {
+        execute(out, || {
+            let read = reader.ok_or_else(|| "Missing reader".to_owned())?;
+            let (tags, duration) = opus::read_opus(&mut CallbackReader { read, context })
                 .map_err(|e| e.to_string())?;
             serde_json::to_vec(&json!({"tags":tags,"durationMs":duration}))
                 .map_err(|e| e.to_string())

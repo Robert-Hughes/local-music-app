@@ -140,7 +140,8 @@ object MusicRepository {
         val music = files.filter { it.path.substringAfterLast('.').lowercase() in setOf("flac","mp3","m4a","aac","wav","ogg","opus","alac") }
         val unsorted = music.map { file ->
             val key = file.uri.toString()
-            val stamp = "${file.size}:${file.modified}"
+            val opus = file.path.endsWith(".opus",true)
+            val stamp = "${file.size}:${file.modified}" + if(opus) ":opus1" else ""
             var track: Track? = null
             var metadataRead = true
             val cached = old.optJSONObject(key)
@@ -153,8 +154,8 @@ object MusicRepository {
             }
             if (track == null) {
                 track = try {
-                    if(file.path.endsWith(".flac",true)) {
-                        val (tags,duration) = resolver.openInputStream(file.uri)!!.buffered().use { LibraryCore.readFlac(it) }
+                    if(opus || file.path.endsWith(".flac",true)) {
+                        val (tags,duration) = resolver.openInputStream(file.uri)!!.buffered().use { if(opus) LibraryCore.readOpus(it) else LibraryCore.readFlac(it) }
                         Track(file.path,key,tags,duration)
                     } else {
                         val retriever=MediaMetadataRetriever()

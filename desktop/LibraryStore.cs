@@ -8,6 +8,7 @@ internal sealed class LibraryStore
     private record FileEntry(string Path, string FullPath, long Modified, long Size);
     public record MetadataCache(long Modified, long Size, Metadata Metadata, int ReaderVersion = 0);
     private const int Mp4ReaderVersion = 1;
+    private const int OpusReaderVersion = 1;
     private record MetadataCacheFile(string Root, Dictionary<string, MetadataCache> Entries);
     private static readonly HashSet<string> AudioExtensions = new(StringComparer.OrdinalIgnoreCase)
         { ".flac", ".mp3", ".m4a", ".aac", ".wav", ".ogg", ".opus", ".alac" };
@@ -50,15 +51,16 @@ internal sealed class LibraryStore
                 ct.ThrowIfCancellationRequested();
                 Metadata metadata;
                 bool mp4 = IsMp4(f.Path);
-                int readerVersion = mp4 ? Mp4ReaderVersion : 0;
+                bool opus = f.Path.EndsWith(".opus", StringComparison.OrdinalIgnoreCase);
+                int readerVersion = mp4 ? Mp4ReaderVersion : opus ? OpusReaderVersion : 0;
                 try
                 {
                     if (cache.TryGetValue(f.Path, out var existing) && existing.Size == f.Size && existing.Modified == f.Modified && existing.ReaderVersion == readerVersion)
                         metadata = existing.Metadata;
-                    else if (f.Path.EndsWith(".flac", StringComparison.OrdinalIgnoreCase))
+                    else if (opus || f.Path.EndsWith(".flac", StringComparison.OrdinalIgnoreCase))
                     {
                         using var stream = File.OpenRead(f.FullPath);
-                        metadata = NativeCore.ReadFlac(stream);
+                        metadata = opus ? NativeCore.ReadOpus(stream) : NativeCore.ReadFlac(stream);
                     }
                     else metadata = await BasicMetadata(f.FullPath);
                     fresh[f.Path] = new(f.Modified, f.Size, metadata, readerVersion);

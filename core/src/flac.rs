@@ -76,7 +76,7 @@ pub fn read_flac<R: MetadataInput>(r: &mut R) -> io::Result<(Tags, i64)> {
     Ok((tags, duration))
 }
 
-fn parse_comments(mut b: &[u8], tags: &mut Tags) -> io::Result<()> {
+pub(crate) fn parse_comments(mut b: &[u8], tags: &mut Tags) -> io::Result<()> {
     fn take_u32(b: &mut &[u8]) -> io::Result<usize> {
         if b.len() < 4 {
             return Err(invalid("Truncated comment length"));

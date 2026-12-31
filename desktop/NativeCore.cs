@@ -20,6 +20,8 @@ internal static class NativeCore
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     private static extern int lm_core_read_flac_v1(ReadCallback read, IntPtr context, out Buffer output);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int lm_core_read_opus_v1(ReadCallback read, IntPtr context, out Buffer output);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     private static extern void lm_core_free_buffer_v1(Buffer buffer);
     private static readonly ReadCallback StreamReader = ReadStream;
     static NativeCore()
@@ -48,12 +50,16 @@ internal static class NativeCore
         finally { lm_core_free_buffer_v1(buffer); }
     }
 
-    internal static Metadata ReadFlac(Stream stream)
+    internal static Metadata ReadFlac(Stream stream) => ReadMetadata(stream,false);
+    internal static Metadata ReadOpus(Stream stream) => ReadMetadata(stream,true);
+    private static Metadata ReadMetadata(Stream stream,bool opus)
     {
         var context = GCHandle.Alloc(stream);
         try
         {
-            int status = lm_core_read_flac_v1(StreamReader, GCHandle.ToIntPtr(context), out var buffer);
+            Buffer buffer;
+            int status = opus ? lm_core_read_opus_v1(StreamReader, GCHandle.ToIntPtr(context), out buffer) :
+                lm_core_read_flac_v1(StreamReader, GCHandle.ToIntPtr(context), out buffer);
             return Decode<Metadata>(status, buffer);
         }
         finally { context.Free(); }

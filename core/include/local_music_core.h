@@ -14,6 +14,7 @@ int32_t lm_core_call_v1(const uint8_t *op, size_t op_len, const uint8_t *input,
                        size_t input_len, lm_buffer *output);
 /* Stream metadata only, through a caller-owned reader. 0=EOF, -1=error. */
 int32_t lm_core_read_flac_v1(lm_read_callback read, void *context, lm_buffer *output);
+int32_t lm_core_read_opus_v1(lm_read_callback read, void *context, lm_buffer *output);
 void lm_core_free_buffer_v1(lm_buffer buffer);
 #ifdef __cplusplus
 }

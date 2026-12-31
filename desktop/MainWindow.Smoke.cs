@@ -67,6 +67,18 @@ internal sealed partial class MainWindow
             Check("signed i64 shuffle seed boundaries and fuzz",valid,new{count=seeds.Count,highBits=seeds.Count(x=>x>long.MaxValue)});
             var main=collections.First(c=>c.Title=="Fixture");
             var longList=collections.First(c=>c.Title=="LongList");
+            if(collections.FirstOrDefault(c=>c.Title=="OpusFixture") is {} opusFixture)
+            {
+                var opusTrack=snapshot!.Tracks[opusFixture.Members.Single()];
+                Check("native Opus library scan includes custom tags and duration",opusTrack.Title=="Synthetic Opus"&&
+                    opusTrack.Tag("RATING")=="3"&&opusTrack.Tag("ADDED")=="2026-12-31T12:00:00Z"&&opusTrack.Tag("VIDEOS")=="[]"&&
+                    Math.Abs(opusTrack.DurationMs-8000)<150,opusTrack);
+                await player.StartCollection(opusFixture,false);
+                await Task.Delay(600);
+                Check("synthetic Opus plays through Windows MediaPlayer",player.IsPlaying&&player.Position>0&&player.Duration>0,
+                    new{player.IsPlaying,player.Position,player.Duration,status.Text});
+                await player.SetPlaying(false);
+            }
             Check("native scrolling placeholders disabled and viewports opaque",!trackList.ShowsScrollingPlaceholders&&!queueList.ShowsScrollingPlaceholders&&ReferenceEquals(trackList.Background,Theme.Paper)&&ReferenceEquals(queueList.Background,Theme.Surface));
             var stress=collections.First(c=>c.Title=="ArtStress");
             SelectCollection(stress);
