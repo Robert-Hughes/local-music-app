@@ -665,7 +665,7 @@ fn reads_id3_custom_text_versions_and_stops_before_audio() {
             ("videos", videos),
             ("RATING", "4"),
             ("ADDED", "2026-12-31"),
-            ("MOOD", "epic"),
+            ("MOOD", if version == 4 { "epic\0sad" } else { "epic" }),
         ] {
             let body = if version == 3 {
                 let mut b = vec![1, 0xff, 0xfe];
@@ -703,6 +703,14 @@ fn reads_id3_custom_text_versions_and_stops_before_audio() {
         assert_eq!(tags["VIDEOS"], [videos]);
         assert_eq!(tags["RATING"], ["4"]);
         assert_eq!(tags["ADDED"], ["2026-12-31"]);
+        assert_eq!(
+            tags["MOOD"],
+            if version == 4 {
+                vec!["epic", "sad"]
+            } else {
+                vec!["epic"]
+            }
+        );
         assert_eq!(input.0.position(), tag_end);
         assert!(
             id3_metadata::read_id3(&mut Reader(Cursor::new(&bytes[..tag_end as usize - 1])))
