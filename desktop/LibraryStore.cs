@@ -6,7 +6,8 @@ namespace LocalMusic.Desktop;
 internal sealed class LibraryStore
 {
     private record FileEntry(string Path, string FullPath, long Modified, long Size);
-    public record MetadataCache(long Modified, long Size, Metadata Metadata);
+    public record MetadataCache(long Modified, long Size, Metadata Metadata, int ReaderVersion = 0);
+    private const int Mp4ReaderVersion = 1;
     private record MetadataCacheFile(string Root, Dictionary<string, MetadataCache> Entries);
     private static readonly HashSet<string> AudioExtensions = new(StringComparer.OrdinalIgnoreCase)
         { ".flac", ".mp3", ".m4a", ".aac", ".wav", ".ogg", ".opus", ".alac" };
@@ -48,9 +49,11 @@ internal sealed class LibraryStore
             {
                 ct.ThrowIfCancellationRequested();
                 Metadata metadata;
+                bool mp4 = IsMp4(f.Path);
+                int readerVersion = mp4 ? Mp4ReaderVersion : 0;
                 try
                 {
-                    if (cache.TryGetValue(f.Path, out var existing) && existing.Size == f.Size && existing.Modified == f.Modified)
+                    if (cache.TryGetValue(f.Path, out var existing) && existing.Size == f.Size && existing.Modified == f.Modified && existing.ReaderVersion == readerVersion)
                         metadata = existing.Metadata;
                     else if (f.Path.EndsWith(".flac", StringComparison.OrdinalIgnoreCase))
                     {
@@ -58,7 +61,7 @@ internal sealed class LibraryStore
                         metadata = NativeCore.ReadFlac(stream);
                     }
                     else metadata = await BasicMetadata(f.FullPath);
-                    fresh[f.Path] = new(f.Modified, f.Size, metadata);
+                    fresh[f.Path] = new(f.Modified, f.Size, metadata, readerVersion);
                 }
                 catch
                 {
@@ -126,6 +129,8 @@ internal sealed class LibraryStore
         catch { errors.Add($"{Path.GetRelativePath(root,current)}: cannot enumerate"); }
     }
 
+    private static bool IsMp4(string path) => Path.GetExtension(path).ToLowerInvariant() is ".m4a" or ".alac";
+
     private static async Task<Metadata> BasicMetadata(string path)
     {
         var f = await StorageFile.GetFileFromPathAsync(path);
@@ -134,6 +139,12 @@ internal sealed class LibraryStore
         void Set(string key,string v) { if (!string.IsNullOrWhiteSpace(v)) tags[key]=new(){v}; }
         Set("TITLE",p.Title); Set("ARTIST",p.Artist); Set("ALBUM",p.Album);
         if (p.Genre.Count>0)tags["GENRE"]=p.Genre.ToList();
+        if (IsMp4(path))
+        {
+            using var stream = File.OpenRead(path);
+            foreach (var (key, values) in Mp4Metadata.ReadFreeform(stream))
+                tags.TryAdd(key, values);
+        }
         return new(tags,(long)p.Duration.TotalMilliseconds);
     }
 

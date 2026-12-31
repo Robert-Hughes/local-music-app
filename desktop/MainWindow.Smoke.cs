@@ -156,6 +156,34 @@ internal sealed partial class MainWindow
             Check("pause",!player.IsPlaying&&!PauseIcon());
             await player.Seek(1700);
             await Task.Delay(350);
+            // Synthetic ISO BMFF tags, no media payload. Test metadata and bad atom bounds.
+            byte[] Atom(string kind,params byte[][] parts)
+            {
+                byte[] data=parts.SelectMany(x=>x).ToArray();
+                var header=new byte[8];
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(header,header.Length+data.Length);
+                System.Text.Encoding.ASCII.GetBytes(kind).CopyTo(header,4);
+                return [..header,..data];
+            }
+            byte[] Utf8(string text)=>System.Text.Encoding.UTF8.GetBytes(text);
+            byte[] Freeform(string mean,string name,params string[] values)=>Atom("----",
+                [..new[]{Atom("mean",new byte[4],Utf8(mean)),Atom("name",new byte[4],Utf8(name))},
+                ..values.Select(v=>Atom("data",new byte[]{0,0,0,1,0,0,0,0},Utf8(v)))]);
+            var videoJson="""[{"kind":"music","url":"https://youtu.be/AbCd_123-45"}]""";
+            byte[] mock=Atom("moov",Atom("udta",Atom("meta",new byte[4],Atom("ilst",
+                Freeform("com.apple.iTunes","videos",videoJson),
+                Freeform("com.apple.iTunes","ADDED","2026-12-31T11:31:09Z"),
+                Freeform("com.apple.iTunes","MOOD","epic","sad"),
+                Freeform("other.namespace","VIDEOS","wrong")))));
+            using(var mp4=new MemoryStream(mock))
+            {
+                var m=Mp4Metadata.ReadFreeform(mp4);
+                Check("MP4 iTunes freeform tags and video badge",m["VIDEOS"].SequenceEqual(new[]{videoJson})&&
+                    m["ADDED"].Single()=="2026-12-31T11:31:09Z"&&m["MOOD"].SequenceEqual(new[]{"epic","sad"})&&
+                    new TrackRow(new Track("sample.m4a","",m),0,0).VideoCount==1);
+            }
+            using(var brokenMp4=new MemoryStream(mock[..^1]))
+                Check("MP4 truncated atom rejected safely",Mp4Metadata.ReadFreeform(brokenMp4).Count==0);
             Check("YouTube URL validation",
                 YouTubeSource.VideoId("https://www.youtube.com/watch?v=AbCd_123-45&list=x")=="AbCd_123-45" &&
                 YouTubeSource.VideoId("https://youtu.be/AbCd_123-45?t=8")=="AbCd_123-45" &&
