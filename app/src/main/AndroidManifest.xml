@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
@@ -7,23 +7,28 @@
         <package android:name="com.google.android.projection.gearhead"/>
         <package android:name="com.android.systemui"/>
     </queries>
-    <application android:theme="@style/AppTheme" android:label="Local Music" android:allowBackup="true" android:enableOnBackInvokedCallback="false" android:supportsRtl="true" android:icon="@mipmap/ic_launcher">
+    <!-- Pre-33 platforms intentionally ignore enableOnBackInvokedCallback. -->
+    <application android:theme="@style/AppTheme" android:label="Local Music" android:allowBackup="true" android:enableOnBackInvokedCallback="false" android:supportsRtl="true" android:icon="@mipmap/ic_launcher" tools:ignore="UnusedAttribute">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+            <intent-filter><action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
         </activity>
-        <service android:name=".PlaybackService" android:foregroundServiceType="mediaPlayback" android:exported="true">
+        <!-- The legacy and modern media sessions must be exported to Android Auto.
+             PlaybackService.Callback.onConnect checks each controller; private commands additionally check UID. -->
+        <service tools:ignore="ExportedService" android:name=".PlaybackService" android:foregroundServiceType="mediaPlayback" android:exported="true">
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaLibraryService"/>
                 <action android:name="android.media.browse.MediaBrowserService"/>
             </intent-filter>
         </service>
         <!-- ArtworkProvider enforces the caller's verified package and UID at openFile. -->
-        <provider android:name=".ArtworkProvider" android:authorities="uk.robdh.localmusic.artwork" android:exported="true" android:grantUriPermissions="false"/>
+        <provider tools:ignore="ExportedContentProvider" android:name=".ArtworkProvider" android:authorities="uk.robdh.localmusic.artwork" android:exported="true" android:grantUriPermissions="false"/>
         <receiver android:name="androidx.media3.session.MediaButtonReceiver" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MEDIA_BUTTON"/></intent-filter>
         </receiver>
-        <!-- The media browser service above remains available for legacy Android Auto hosts. -->
-        <service android:name=".LocalMusicCarService" android:exported="true">
+        <!-- The media browser service above remains available for legacy Android Auto hosts.
+             LocalMusicCarService.createHostValidator checks the host package/signature. -->
+        <service tools:ignore="ExportedService" android:name=".LocalMusicCarService" android:exported="true">
             <intent-filter>
                 <action android:name="androidx.car.app.CarAppService"/>
                 <category android:name="androidx.car.app.category.MEDIA"/>

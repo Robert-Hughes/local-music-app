@@ -1,0 +1,36 @@
+<resources>
+    <string name="no_matching_media">No matching playable items</string>
+    <string name="could_not_open_folder">Could not open folder: %1$s</string>
+    <string name="choose_music_folder">Choose your Music folder in the menu.</string>
+    <string name="saved_library_refresh_failed">Showing saved library · Refresh failed</string>
+    <string name="could_not_read_library">Could not read library: %1$s</string>
+    <plurals name="indexed_songs">
+        <item quantity="one">%1$d indexed song%2$s</item>
+        <item quantity="other">%1$d indexed songs%2$s</item>
+    </plurals>
+    <plurals name="indexed_tracks">
+        <item quantity="one">%1$d indexed track · Includes unrated and rating 0</item>
+        <item quantity="other">%1$d indexed tracks · Includes unrated and rating 0</item>
+    </plurals>
+    <plurals name="hero_song_count">
+        <item quantity="one">%1$d SONG%2$s</item>
+        <item quantity="other">%1$d SONGS%2$s</item>
+    </plurals>
+    <plurals name="track_status">
+        <item quantity="one">%1$d song%2$s%3$s%4$s</item>
+        <item quantity="other">%1$d songs%2$s%3$s%4$s</item>
+    </plurals>
+    <plurals name="status_unresolved">
+        <item quantity="one">\u0020· %1$d unresolved</item>
+        <item quantity="other">\u0020· %1$d unresolved</item>
+    </plurals>
+    <plurals name="status_tag_errors">
+        <item quantity="one">\u0020· %1$d tag error</item>
+        <item quantity="other">\u0020· %1$d tag errors</item>
+    </plurals>
+    <string name="status_checking_changes">\u0020· Checking for changes…</string>
+    <string name="status_detail">\u0020· %1$s</string>
+    <string name="track_detail">%1$s%2$s%3$s</string>
+    <string name="status_rating">\u0020· ★%1$d</string>
+    <string name="status_christmas">\u0020· Christmas</string>
+</resources>

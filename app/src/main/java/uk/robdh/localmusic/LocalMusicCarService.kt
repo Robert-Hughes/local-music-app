@@ -25,6 +25,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import androidx.media3.session.SessionResult
+import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import com.google.common.util.concurrent.ListenableFuture
 
@@ -41,10 +42,10 @@ internal object QueueWindow {
         NativeCore.call("queue_page","order" to order,"start" to start,"size" to size)
 }
 
-@UnstableApi
+@OptIn(UnstableApi::class)
 class LocalMusicCarService : CarAppService() {
     override fun createHostValidator(): HostValidator =
-        HostValidator.Builder(this).addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample).build()
+        HostValidator.Builder(this).addAllowedHosts(R.array.car_hosts_allowlist).build()
     override fun onCreateSession(sessionInfo: SessionInfo): Session {
         Log.i(CAR_LOG_TAG, "CAL host created car session")
         return LocalMusicCarSession()

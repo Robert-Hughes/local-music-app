@@ -1,5 +1,7 @@
 package uk.robdh.localmusic
 
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -10,6 +12,7 @@ import androidx.media3.common.Timeline
  * Natural progression is never recorded as a skip. The underlying player still owns
  * traversal (including shuffle/repeat), and ordinary Previous still rewinds first.
  */
+@OptIn(UnstableApi::class)
 internal class SkipUndoPlayer(private val engine: Player, private val undo: SkipUndo,
     private val onShuffleEnabled:()->Unit = {}) : ForwardingPlayer(engine) {
     init {

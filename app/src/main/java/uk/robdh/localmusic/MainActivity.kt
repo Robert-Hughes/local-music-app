@@ -1,6 +1,8 @@
 package uk.robdh.localmusic
 
 import android.app.Activity
+import android.app.SearchManager
+import android.provider.MediaStore
 import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Intent
@@ -36,6 +38,8 @@ class MainActivity:Activity(){
     private val softBlue=Color.rgb(230,232,246)
     private val handler=Handler(Looper.getMainLooper())
     private var controller:MediaController?=null
+    private var pendingVoiceQuery:String?=null
+    private var voiceSearchGeneration=0
     private var controllerFuture:ListenableFuture<MediaController>?=null
     private var snapshot:Snapshot?=null
     private var refreshing=false
@@ -107,7 +111,7 @@ class MainActivity:Activity(){
         try{
             contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)
             MusicRepository.setRoot(this,uri);Artwork.clear();heroKey=null;snapshot=null;visibleTracks=emptyList();adapter.notifyDataSetChanged();showHome();scan(true)
-        }catch(e:Exception){status.text="Could not open folder: ${e.message}"}
+        }catch(e:Exception){status.text=getString(R.string.could_not_open_folder,e.message)}
     }
     override fun onCreate(state:Bundle?){
         super.onCreate(state)
@@ -120,11 +124,39 @@ class MainActivity:Activity(){
         expanded=state?.getBoolean("expanded")?:false
         createUi()
         showLists()
-        if(MusicRepository.root(this)==null)status.text="Choose your Music folder in the menu."
+        if(state==null)captureVoiceSearch(intent)
+        else pendingVoiceQuery=state.getString("pendingVoiceQuery")
+        if(MusicRepository.root(this)==null)status.setText(R.string.choose_music_folder)
         else scan()
+    }
+    // The legacy assistant intent is handled only once, after the controller connects.
+    override fun onNewIntent(intent:Intent){
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureVoiceSearch(intent)
+        dispatchVoiceSearch()
+    }
+    private fun captureVoiceSearch(intent:Intent?){
+        if(intent?.action==MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
+            pendingVoiceQuery=intent.getStringExtra(SearchManager.QUERY)?:""
+    }
+    private fun dispatchVoiceSearch(){
+        val query=pendingVoiceQuery?:return
+        val c=controller?:return
+        val generation=++voiceSearchGeneration
+        MusicRepository.scan(this){result->runOnUiThread{
+            if(isDestroyed || controller!==c || generation!=voiceSearchGeneration)return@runOnUiThread
+            pendingVoiceQuery=null
+            val snap=result.getOrNull()
+            val selection=snap?.let{CarBrowse.voiceSelection(it.tracks,CarBrowse.orderedLists(it.lists),query)}
+            if(selection==null || selection.first.isEmpty())
+                Toast.makeText(this,R.string.no_matching_media,Toast.LENGTH_SHORT).show()
+            else playTracks(selection.first,selection.second,0)
+        }}
     }
     override fun onSaveInstanceState(out:Bundle){
         super.onSaveInstanceState(out)
+        out.putString("pendingVoiceQuery",pendingVoiceQuery)
         out.putString("list",currentList);out.putString("query",query);out.putBoolean("libraryMode",libraryMode);out.putBoolean("homeMode",homeMode)
         out.putBoolean("rating",ratingFilter);out.putBoolean("christmas",christmasFilter);out.putBoolean("expanded",expanded);out.putBoolean("search",searchOpen)
     }
@@ -143,7 +175,7 @@ class MainActivity:Activity(){
                 c.addListener(object:Player.Listener{
                     override fun onEvents(player:Player,events:Player.Events){updatePlayer()}
                     override fun onPlayerError(error:androidx.media3.common.PlaybackException){Toast.makeText(this@MainActivity,"Playback error: ${error.message}",Toast.LENGTH_LONG).show()}
-                });updatePlayer()
+                });updatePlayer();dispatchVoiceSearch()
             }
         },mainExecutor)
         handler.post(ticker)
@@ -261,14 +293,14 @@ class MainActivity:Activity(){
         trackList=ListView(this).apply{divider=null;dividerHeight=0;isVerticalScrollBarEnabled=false;clipToPadding=false;selector=rounded(Color.TRANSPARENT)}
         adapter=TrackAdapter();trackList.adapter=adapter
         trackFrame=FrameLayout(this)
-        trackList.setPadding(0,0,dp(26),0)
+        trackList.setPaddingRelative(0,0,dp(26),0)
         trackFrame.addView(trackList,FrameLayout.LayoutParams(-1,-1))
         fastPreview=label("",16f,Color.WHITE,true).apply{
             gravity=Gravity.CENTER;background=rounded(blue,10);visibility=View.GONE
             minWidth=dp(94);setPadding(dp(10),0,dp(10),0);isSingleLine=true
             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        trackFrame.addView(fastPreview,FrameLayout.LayoutParams(-2,dp(44),Gravity.TOP or Gravity.RIGHT).apply{rightMargin=dp(30)})
+        trackFrame.addView(fastPreview,FrameLayout.LayoutParams(-2,dp(44),Gravity.TOP or Gravity.END).apply{marginEnd=dp(30)})
         fastRail=FastScrollRail(this,blue,rule){fraction,active,y->
             if(active){
                 val index=LibraryCore.fastScrollIndex(visibleTracks.size,fraction)
@@ -281,7 +313,7 @@ class MainActivity:Activity(){
                 }
             }else fastPreview.visibility=View.GONE
         }
-        trackFrame.addView(fastRail,FrameLayout.LayoutParams(dp(26),-1,Gravity.RIGHT))
+        trackFrame.addView(fastRail,FrameLayout.LayoutParams(dp(26),-1,Gravity.END))
         trackList.setOnScrollListener(object:AbsListView.OnScrollListener{
             override fun onScrollStateChanged(view:AbsListView?,state:Int){}
             override fun onScroll(view:AbsListView?,first:Int,visible:Int,total:Int){
@@ -448,9 +480,9 @@ class MainActivity:Activity(){
                     if(isDestroyed||token!=scanToken)return@runOnUiThread
                     refreshing=false
                     updated.onSuccess{apply(it,true)}
-                        .onFailure{status.text="Showing saved library · Refresh failed"}
+                        .onFailure{status.setText(R.string.saved_library_refresh_failed)}
                 }}
-            }.onFailure{refreshing=false;status.text="Could not read library: ${it.message}"}
+            }.onFailure{refreshing=false;status.text=getString(R.string.could_not_read_library,it.message)}
         }}
     }
     private fun openDetail(collection:HomeCollection?) {
@@ -549,7 +581,7 @@ class MainActivity:Activity(){
     private fun showTracks(resetScroll:Boolean=true){
         if(!::trackList.isInitialized)return
         val snap=snapshot?:return
-        if(homeMode){visibleTracks=emptyList();adapter.notifyDataSetChanged();status.text=snap.tracks.size.toString()+" indexed songs"+if(refreshing)" · Checking for changes…" else "";return}
+        if(homeMode){visibleTracks=emptyList();adapter.notifyDataSetChanged();status.text=resources.getQuantityString(R.plurals.indexed_songs,snap.tracks.size,snap.tracks.size,if(refreshing)getString(R.string.status_checking_changes)else "");return}
         val priorIndex=trackList.firstVisiblePosition
         val priorUri=visibleTracks.getOrNull(priorIndex)?.uri
         val priorTop=trackList.getChildAt(0)?.top?:0
@@ -558,10 +590,10 @@ class MainActivity:Activity(){
         val filtered=if(!ratingFilter&&!christmasFilter&&query.isBlank())base
             else NativeCore.phoneFilter(base,query,ratingFilter,christmasFilter)
         visibleTracks=filtered
-        librarySummary.text="${snap.tracks.size} indexed tracks · Includes unrated and rating 0"
+        librarySummary.text=resources.getQuantityString(R.plurals.indexed_tracks,snap.tracks.size,snap.tracks.size)
         heroTitle.text=currentList.uppercase()
         val total=visibleTracks.sumOf{it.durationMs.coerceAtLeast(0)}
-        heroInfo.text="${visibleTracks.size} SONGS"+if(total>0)" · ${durationLong(total)}"else""
+        heroInfo.text=resources.getQuantityString(R.plurals.hero_song_count,visibleTracks.size,visibleTracks.size,if(total>0)getString(R.string.status_detail,durationLong(total))else "")
         val art=list?.artwork
         val artKey=art?.cacheKey ?: "generic:$currentList"
         if(!libraryMode && artKey!=heroKey) {
@@ -573,8 +605,8 @@ class MainActivity:Activity(){
         }
         val errors=list?.missing?.size?:0
         val filters=buildList<String>{if(ratingFilter)add("★ 3+");if(christmasFilter)add("Christmas only")}
-        status.text="${visibleTracks.size} songs" +(if(errors>0)" · $errors unresolved"else"")+(if(snap.errors.isNotEmpty())" · ${snap.errors.size} tag errors"else"")+(if(filters.isNotEmpty())" · "+filters.joinToString(" · ")else"")
-        if(refreshing)status.append(" · Checking for changes…")
+        status.text=resources.getQuantityString(R.plurals.track_status,visibleTracks.size,visibleTracks.size,if(errors>0)resources.getQuantityString(R.plurals.status_unresolved,errors,errors)else "",if(snap.errors.isNotEmpty())resources.getQuantityString(R.plurals.status_tag_errors,snap.errors.size,snap.errors.size)else "",if(filters.isNotEmpty())getString(R.string.status_detail,filters.joinToString(" · "))else "")
+        if(refreshing)status.append(getString(R.string.status_checking_changes))
         adapter.notifyDataSetChanged()
         if(resetScroll)trackList.setSelection(0)
         else if(visibleTracks.isNotEmpty()){
@@ -605,7 +637,7 @@ class MainActivity:Activity(){
             val t=getItem(position);val playing=t.uri==currentRow
             row.background=if(playing)rounded(softBlue,5)else ripple(paper,5)
             h.title.text=t.title;h.title.setTextColor(if(playing)blue else ink)
-            h.detail.text=t.artist+(t.rating?.let{" · ★$it"}?:"")+(if(t.christmas)" · Christmas"else"")
+            h.detail.text=getString(R.string.track_detail,t.artist,t.rating?.let{getString(R.string.status_rating,it)}?:"",if(t.christmas)getString(R.string.status_christmas)else "")
             h.time.text=if(t.durationMs>0)duration(t.durationMs)else""
             h.more.setOnClickListener{showTrackOptions(t)}
             h.art.tag=t.uri;h.art.setImageResource(R.drawable.art_placeholder)

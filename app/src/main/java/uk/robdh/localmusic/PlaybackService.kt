@@ -22,12 +22,17 @@ import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import androidx.media3.session.SessionError
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 
+// Keep Media3 experimental transport/session APIs confined to this implementation.
+@OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
     private var session: MediaLibrarySession? = null
     private var engine: ExoPlayer? = null
@@ -368,7 +373,7 @@ class PlaybackService : MediaLibraryService() {
                 else MediaSession.ConnectionResult.reject()
         }
         override fun onCustomCommand(session:MediaSession,controller:MediaSession.ControllerInfo,customCommand:SessionCommand,args:Bundle):ListenableFuture<SessionResult> {
-            if(controller.uid!=Process.myUid())return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
+            if(controller.uid!=Process.myUid())return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
             return when(customCommand.customAction) {
                 CAR_TOKEN_COMMAND -> Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS,Bundle().apply {
                     putParcelable("token",session.platformToken)

@@ -50,6 +50,16 @@ class CarBrowseTest {
         assertFalse(CarBrowse.matches(a,"etoile missing"))
         assertTrue(CarBrowse.search(listOf(a)," ").isEmpty())
     }
+    @Test fun voiceSearchUsesSharedSelectionAndRejectsUnmatchedQueries() {
+        val a=track("Zebra","Alice")
+        val b=track("Apple","Bob")
+        val tracks=listOf(a,b)
+        val lists=listOf(MusicList("Main",listOf(b,a)),MusicList("Example",listOf(a)))
+        assertEquals(listOf(b,a) to "Main",CarBrowse.voiceSelection(tracks,lists,""))
+        assertEquals(listOf(a) to "Example",CarBrowse.voiceSelection(tracks,lists,"example"))
+        assertEquals(listOf(a) to "Search results",CarBrowse.voiceSelection(tracks,lists,"Alice"))
+        assertEquals(emptyList<Track>() to "Search results",CarBrowse.voiceSelection(tracks,lists,"unknown recording"))
+    }
     @Test fun playlistNamesMatchWithoutSorting() {
         val lists=listOf(MusicList("Christmas II",emptyList()),MusicList("Main",emptyList()),MusicList("Christmas",emptyList()))
         assertEquals(listOf("Christmas II","Christmas"),CarBrowse.matchingLists(lists,"CHRISTMAS").map{it.name})

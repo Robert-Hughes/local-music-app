@@ -1,5 +1,6 @@
 package uk.robdh.localmusic
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -7,6 +8,8 @@ import android.view.MotionEvent
 import android.view.View
 
 /** A positional scrubber for both chronological and alphabetical track lists. */
+// Constructed programmatically with a required jump callback; never inflated from XML.
+@SuppressLint("ViewConstructor")
 class FastScrollRail(
     context:Context, private val accent:Int, private val track:Int,
     private val onJump:(fraction:Float,active:Boolean,y:Int)->Unit
