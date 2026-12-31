@@ -160,6 +160,43 @@ internal sealed partial class MainWindow
             SelectCollection(main);
             search.Text="second";RefreshTracks();
             Check("native index search preserves duplicates",visibleRows.Count==2,visibleRows.Count);
+            var filteredTracks=visibleRows.Select(r=>r.Track.Path).ToArray();
+            trackList.SelectedItem=visibleRows[1];
+            await PlaySelected();
+            Check("search selection queues every visible occurrence at selected index",
+                player.Queue.Select(t=>t.Path).SequenceEqual(filteredTracks)&&player.Index==1&&
+                player.Title=="Fixture · Search: second"&&!player.Shuffled);
+            Check("filtered queue marks exactly the second matching occurrence",
+                visibleRows[0].ActiveMark==""&&visibleRows[1].ActiveMark=="\u25B6");
+            await player.SetPlaying(false);
+            var filteredSaved=state.Read<PlaybackCheckpoint>("playback.json");
+            var filteredPlan=filteredSaved is null?null:NativeCore.Call<RestorePlan?>("checkpoint_resolve",
+                new{saved=filteredSaved,tracks=snapshot!.Tracks,root=libraryRoot});
+            Check("filtered checkpoint restores exact members and selected occurrence",
+                filteredSaved?.Title=="Fixture · Search: second"&&filteredPlan is not null&&
+                filteredPlan.Index==1&&filteredPlan.Members.Select(i=>snapshot!.Tracks[i].Path).SequenceEqual(filteredTracks));
+            search.Text="";RefreshTracks();
+            Check("clearing search leaves filtered queue and exact occurrence unchanged",
+                player.Queue.Select(t=>t.Path).SequenceEqual(filteredTracks)&&player.Index==1&&
+                visibleRows[0].ActiveMark==""&&visibleRows[2].ActiveMark=="\u25B6");
+            await player.Previous(true);
+            Check("filtered previous stays within result set",player.Index==0&&player.Queue.Length==2&&visibleRows[0].ActiveMark=="\u25B6"&&visibleRows[2].ActiveMark=="");
+            search.Text="second";RefreshTracks();
+            await PlayWholeCollection(false);
+            Check("Play all while filtering still queues full playlist",
+                player.Queue.Length==main.Members.Length&&player.Title==main.Title&&!player.Shuffled);
+            await PlayWholeCollection(true);
+            Check("Shuffle while filtering still queues full playlist",
+                player.Queue.Length==main.Members.Length&&player.Title==main.Title&&player.Shuffled&&player.Order.Distinct().Count()==main.Members.Length);
+            trackList.SelectedItem=visibleRows[1];
+            await PlaySelected();
+            Check("filtered selection preserves enabled shuffle and pins selected occurrence",
+                player.Queue.Length==2&&player.Shuffled&&player.Index==1&&player.Order[0]==1);
+            search.Text="zz-no-match";RefreshTracks();
+            Check("empty results leave playlist actions available",visibleRows.Count==0&&playCollection.IsEnabled&&shuffleCollection.IsEnabled);
+            var priorQueue=player.Queue;
+            await PlaySelected();
+            Check("empty search cannot replace existing queue",ReferenceEquals(priorQueue,player.Queue));
             search.Text="";RefreshTracks();
             await player.StartCollection(main,false);
             await Task.Delay(450);

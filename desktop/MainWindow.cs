@@ -150,8 +150,8 @@ internal sealed partial class MainWindow : Window
         headerTitle=Text("Music library",27,Ink,true);headerDetail=Text("Choose a folder to begin",13,Muted);
         info.Children.Add(headerTitle);info.Children.Add(headerDetail);
         var actions=Horizontal(8);
-        playCollection=Button("Play all","play",true);playCollection.Click+=async(_,_)=>{if(current is not null)await player.StartCollection(current,false,source:snapshot);};
-        shuffleCollection=Button("Shuffle","shuffle");shuffleCollection.Click+=async(_,_)=>{if(current is not null)await player.StartCollection(current,true,source:snapshot);};
+        playCollection=Button("Play all","play",true);playCollection.Click+=async(_,_)=>await PlayWholeCollection(false);
+        shuffleCollection=Button("Shuffle","shuffle");shuffleCollection.Click+=async(_,_)=>await PlayWholeCollection(true);
         actions.Children.Add(playCollection);actions.Children.Add(shuffleCollection);info.Children.Add(actions);
         Add(heroGrid,info,0,1);Add(grid,Card(heroGrid),1);
         var tracksTop=new Grid();tracksTop.ColumnDefinitions.Add(StarCol());tracksTop.ColumnDefinitions.Add(AutoCol());

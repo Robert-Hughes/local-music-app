@@ -13,6 +13,7 @@ namespace LocalMusic.Desktop;
 internal sealed partial class MainWindow
 {
     private ulong? searchHandle;
+    private string visibleQuery="";
     private bool initialized;
     private bool closed;
     private int artVersion;
@@ -195,13 +196,14 @@ internal sealed partial class MainWindow
         try
         {
             HashSet<int>? matches=null;
-            var query=search.Text;
+            var query=search.Text.Trim();
             if(!string.IsNullOrWhiteSpace(query)&&searchHandle is ulong handle)
                 matches=NativeCore.Call<int[]>("search_index_query",new{handle,mode="phone",query,rating=false,christmas=false}).ToHashSet();
             bool filter=matches is not null;
             visibleRows=current.Members.Select((track,position)=>(track,position))
                 .Where(p=>matches?.Contains(p.track)??true)
                 .Select(p=>CreateRow(snapshot.Tracks[p.track],p.position,p.position,false)).ToArray();
+            visibleQuery=filter?query:"";
             UpdatePlaylistActiveMarks();
             trackList.ItemsSource=visibleRows;
             emptyText.Text=filter?"No matching songs":"No songs in this collection";
@@ -212,10 +214,23 @@ internal sealed partial class MainWindow
         catch(Exception e){SetStatus("Search failed: "+e.Message);}
     }
 
+    private Task PlayWholeCollection(bool shuffle) => current is null
+        ? Task.CompletedTask : player.StartCollection(current,shuffle,source:snapshot);
+
     private Task PlaySelected()
     {
         if(current is not null&&trackList.SelectedItem is TrackRow row)
-            return player.StartCollection(current,false,row.MemberIndex,snapshot);
+        {
+            // Capture the displayed results, not the full collection or a query
+            // that is still being debounced. Preserve the exact selected occurrence.
+            var rows=visibleRows.ToArray();
+            int selected=Array.IndexOf(rows,row);
+            if(selected>=0)
+            {
+                var title=visibleQuery.Length==0?current.Title:$"{current.Title} · Search: {visibleQuery}";
+                return player.StartTracks(rows.Select(r=>r.Track).ToArray(),title,player.Shuffled,selected);
+            }
+        }
         return Task.CompletedTask;
     }
 
@@ -403,12 +418,30 @@ internal sealed partial class MainWindow
         // Use the stable audio identity, not row/reference identity: search, refresh
         // and other playlists can recreate rows. When viewing the source collection,
         // distinguish repeated occurrences using the queue/member index.
-        bool sameOccurrence=active is not null&&current is not null&&snapshot is not null&&
-            current.Title==player.Title&&player.Index>=0&&player.Index<current.Members.Length&&
-            StringComparer.Ordinal.Equals(snapshot.Tracks[current.Members[player.Index]].Path,active.Path);
+        int? member=null;
+        if(active is not null&&current is not null&&snapshot is not null&&player.Index>=0&&player.Index<player.Queue.Length)
+        {
+            if(current.Title==player.Title&&player.Index<current.Members.Length&&
+                StringComparer.Ordinal.Equals(snapshot.Tracks[current.Members[player.Index]].Path,active.Path))
+                member=player.Index;
+            else if(player.Title.StartsWith(current.Title+" · Search: ",StringComparison.Ordinal))
+            {
+                // Filtering by track identity retains every duplicate occurrence.
+                // Map the queue's occurrence ordinal back to the source collection;
+                // only disambiguate if all occurrences are still present there.
+                var occurrences=current.Members.Select((t,i)=>(t,i))
+                    .Where(p=>StringComparer.Ordinal.Equals(snapshot.Tracks[p.t].Path,active.Path))
+                    .Select(p=>p.i).ToArray();
+                var queued=player.Queue.Select((t,i)=>(t,i))
+                    .Where(p=>StringComparer.Ordinal.Equals(p.t.Path,active.Path))
+                    .Select(p=>p.i).ToArray();
+                int ordinal=Array.IndexOf(queued,player.Index);
+                if(occurrences.Length==queued.Length&&ordinal>=0)member=occurrences[ordinal];
+            }
+        }
         foreach(var row in visibleRows)
             row.ActiveMark=active is not null&&StringComparer.Ordinal.Equals(row.Track.Path,active.Path)&&
-                (!sameOccurrence||row.MemberIndex==player.Index)?"\u25B6":"";
+                (member is null||row.MemberIndex==member)?"\u25B6":"";
     }
 
     private TrackRow CreateRow(Track track,int position,int member,bool queue)

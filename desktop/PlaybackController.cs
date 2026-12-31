@@ -138,13 +138,18 @@ internal sealed class PlaybackController : IDisposable
     {
         // Snapshot indexes can change during a refresh. Capture the immutable tracks before queueing a command.
         var tracks=source?.Tracks??library;
-        var selected=collection.Members.Select(i=>tracks[i]).ToArray();
+        return StartTracks(collection.Members.Select(i=>tracks[i]).ToArray(),collection.Title,shuffle,startMember);
+    }
+
+    // Queue membership is an immutable selection, not a live playlist or query.
+    public Task StartTracks(Track[] selected,string sourceTitle,bool shuffle,int? startMember=null)
+    {
         return Run(async()=>
         {
-        if(selected.Length==0)return;
+        if(selected.Length==0||(startMember is int start&&(start<0||start>=selected.Length)))return;
         var selectedOrder=shuffle?MakeShuffle(selected.Length,startMember):Enumerable.Range(0,selected.Length).ToArray();
         queue=selected;
-        title=collection.Title;shuffled=shuffle;order=selectedOrder;
+        title=sourceTitle;shuffled=shuffle;order=selectedOrder;
         index=startMember??order[0];undo=null;checkpointable=true;
         await Load(index,0,true);Save();
         });
