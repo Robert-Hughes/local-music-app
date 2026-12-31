@@ -42,7 +42,7 @@ Keep Video/player.html beside the application in its Video subfolder when copyin
 
 For optional live video checks, set LOCAL_MUSIC_TEST_VIDEO to an embeddable, authorised YouTube video ID with at least 20 seconds of content before running the tests. The public-domain NASA Apollo 11 first-step footage (xSdHina-fTk) is a tested example. This uses the temporary fixture, mutes the WebView, and tests playback, seeking, switching and a simulated embed error. Leave the variable unset for offline tests.
 
-After building, close other Local Music instances to keep the test's media session unambiguous, then run:
+Pass the path to an FFmpeg executable as -OpusEncoder for optional synthetic Opus and MP3 scanner fixtures (including ID3v2.3 TXXX). After building, close other Local Music instances to keep the test's media session unambiguous, then run:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File desktop/scripts/Test.ps1
@@ -53,7 +53,7 @@ This creates isolated generated silent WAV fixtures and a playlist with a duplic
 ## Responsibilities
 
 - `NativeCore`: versioned ABI binding, UTF-8 JSON envelopes and Rust buffer lifetime, streamed FLAC input.
-- `LibraryStore`: read-only filesystem enumeration, Windows metadata and isolated snapshot/cache; shared core processes FLAC tags, playlist semantics, sorting and artwork resolution.
+- `LibraryStore`: read-only filesystem enumeration, Windows metadata and isolated snapshot/cache; shared core processes FLAC, Opus and MP3 custom tags, playlist semantics, sorting and artwork resolution.
 - `PlaybackController`: serializes UI/system media commands; delegates decisions about order, shuffle, navigation, undo and restore to the Rust core. It retains only the Windows-specific state and connects those decisions to transport.
 - `PlaybackEngine`: Windows MediaPlayer/System Media Transport Controls adapter; decoding, position, seek, media session metadata and hardware/media command routing.
 - `MainWindow`: native Windows controls, virtualized track and queue rows, responsive Paper & Ink layout, local filesystem folder picker, Windows artwork thumbnails and explicit subpixel coverage for built-in vector icons.

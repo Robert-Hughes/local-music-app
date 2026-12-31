@@ -645,3 +645,76 @@ fn opus_rejects_non_ogg_truncation_and_bad_continuation() {
     file[28 + 19 + 5] = 1;
     assert!(opus::read_opus(&mut Reader(file.as_slice())).is_err());
 }
+
+#[test]
+fn reads_id3_custom_text_versions_and_stops_before_audio() {
+    use local_music_core::{flac::Reader, id3_metadata};
+    use std::io::Cursor;
+    fn syncsafe(n: usize) -> [u8; 4] {
+        [
+            (n >> 21) as u8 & 127,
+            (n >> 14) as u8 & 127,
+            (n >> 7) as u8 & 127,
+            n as u8 & 127,
+        ]
+    }
+    let videos = r#"[{"kind":"music","url":"https://youtu.be/AbCd_123-45"}]"#;
+    for version in [3u8, 4] {
+        let mut frames = Vec::new();
+        for (key, value) in [
+            ("videos", videos),
+            ("RATING", "4"),
+            ("ADDED", "2026-12-31"),
+            ("MOOD", "epic"),
+        ] {
+            let body = if version == 3 {
+                let mut b = vec![1, 0xff, 0xfe];
+                for c in key.encode_utf16() {
+                    b.extend(c.to_le_bytes());
+                }
+                b.extend([0, 0, 0xff, 0xfe]);
+                for c in value.encode_utf16() {
+                    b.extend(c.to_le_bytes());
+                }
+                b
+            } else {
+                let mut b = vec![3];
+                b.extend(key.as_bytes());
+                b.push(0);
+                b.extend(value.as_bytes());
+                b
+            };
+            frames.extend(b"TXXX");
+            frames.extend(if version == 3 {
+                (body.len() as u32).to_be_bytes()
+            } else {
+                syncsafe(body.len())
+            });
+            frames.extend([0, 0]);
+            frames.extend(body);
+        }
+        let mut bytes = vec![b'I', b'D', b'3', version, 0, 0];
+        bytes.extend(syncsafe(frames.len()));
+        bytes.extend(frames);
+        let tag_end = bytes.len() as u64;
+        bytes.extend(b"not parsed");
+        let mut input = Reader(Cursor::new(&bytes));
+        let tags = id3_metadata::read_id3(&mut input).unwrap();
+        assert_eq!(tags["VIDEOS"], [videos]);
+        assert_eq!(tags["RATING"], ["4"]);
+        assert_eq!(tags["ADDED"], ["2026-12-31"]);
+        assert_eq!(input.0.position(), tag_end);
+        assert!(
+            id3_metadata::read_id3(&mut Reader(Cursor::new(&bytes[..tag_end as usize - 1])))
+                .is_err()
+        );
+    }
+    assert!(
+        id3_metadata::read_id3(&mut Reader(Cursor::new(b"ID3\x04\0\0\x7f\x7f\x7f\x7f"))).is_err()
+    );
+    assert!(
+        id3_metadata::read_id3(&mut Reader(Cursor::new(b"untagged MP3 data")))
+            .unwrap()
+            .is_empty()
+    );
+}

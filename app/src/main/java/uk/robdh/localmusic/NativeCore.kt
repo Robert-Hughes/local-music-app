@@ -18,6 +18,7 @@ internal object NativeCore {
     private external fun nativeCall(operation:String,request:String):String
     private external fun nativeReadFlac(input:InputStream):String
     private external fun nativeReadOpus(input:InputStream):String
+    private external fun nativeReadId3(input:InputStream):String
     private external fun nativeEncodeSnapshot(root:String,snapshot:String):ByteArray
     private external fun nativeDecodeSnapshot(root:String,data:ByteArray):String
 
@@ -33,6 +34,8 @@ internal object NativeCore {
 
     fun readOpus(input:InputStream):Pair<Tags,Long> =
         decode<Flac>(nativeReadOpus(input)).let{it.tags to it.durationMs}
+
+    fun readId3(input:InputStream):Tags = decode<Flac>(nativeReadId3(input)).tags
 
     fun encodeSnapshot(root:String,snapshot:CoreSnapshot):ByteArray=
         nativeEncodeSnapshot(root,gson.toJson(snapshot))

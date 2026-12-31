@@ -28,6 +28,10 @@ if($OpusEncoder){
     $opus=Join-Path $Folder 'Synthetic.opus'
     & $OpusEncoder -nostdin -v error -i (Join-Path $Folder 'First.wav') -c:a libopus -b:a 64k -metadata 'TITLE=Synthetic Opus' -metadata 'ARTIST=Fixture' -metadata 'RATING=3' -metadata 'ADDED=2026-12-31T12:00:00Z' -metadata 'VIDEOS=[]' $opus
     if($LASTEXITCODE -ne 0){throw 'Synthetic Opus encoder failed'}
+    $mp3=Join-Path $Folder 'Synthetic.mp3'
+    & $OpusEncoder -nostdin -v error -i (Join-Path $Folder 'First.wav') -c:a libmp3lame -id3v2_version 3 -metadata 'TITLE=Synthetic MP3' -metadata 'ARTIST=Fixture' -metadata 'RATING=4' -metadata 'ADDED=2026-12-31T12:00:00Z' -metadata 'VIDEOS=[]' $mp3
+    if($LASTEXITCODE -ne 0){throw 'Synthetic MP3 encoder failed'}
+    [IO.File]::WriteAllText((Join-Path $Folder 'Mp3Fixture.m3u'),"#EXTM3U`r`nSynthetic.mp3`r`n",[Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $Folder 'OpusFixture.m3u'),"#EXTM3U`r`nSynthetic.opus`r`n",[Text.UTF8Encoding]::new($false))
 }
 [IO.File]::WriteAllText((Join-Path $Folder 'Fixture.m3u'),"#EXTM3U`r`nSecond.wav`r`nFirst.wav`r`nSecond.wav`r`n",[Text.UTF8Encoding]::new($false))

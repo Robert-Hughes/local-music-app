@@ -79,6 +79,13 @@ internal sealed partial class MainWindow
                     new{player.IsPlaying,player.Position,player.Duration,status.Text});
                 await player.SetPlaying(false);
             }
+            if(collections.FirstOrDefault(c=>c.Title=="Mp3Fixture") is {} mp3Fixture)
+            {
+                var mp3Track=snapshot!.Tracks[mp3Fixture.Members.Single()];
+                Check("MP3 library scan merges platform metadata and shared TXXX tags",mp3Track.Title=="Synthetic MP3"&&
+                    mp3Track.Tag("RATING")=="4"&&mp3Track.Tag("ADDED")=="2026-12-31T12:00:00Z"&&mp3Track.Tag("VIDEOS")=="[]"&&
+                    Math.Abs(mp3Track.DurationMs-8000)<250,mp3Track);
+            }
             Check("native scrolling placeholders disabled and viewports opaque",!trackList.ShowsScrollingPlaceholders&&!queueList.ShowsScrollingPlaceholders&&ReferenceEquals(trackList.Background,Theme.Paper)&&ReferenceEquals(queueList.Background,Theme.Surface));
             var stress=collections.First(c=>c.Title=="ArtStress");
             SelectCollection(stress);
@@ -264,6 +271,23 @@ internal sealed partial class MainWindow
             }
             using(var brokenMp4=new MemoryStream(mock[..^1]))
                 Check("MP4 truncated atom rejected safely",Mp4Metadata.ReadFreeform(brokenMp4).Count==0);
+            // ID3v2.3 TXXX fixture in the same UTF-16 layout as Mutagen writes.
+            byte[] TextFrame(string key,string value)
+            {
+                var body=new byte[]{1,255,254}.Concat(System.Text.Encoding.Unicode.GetBytes(key))
+                    .Concat(new byte[]{0,0,255,254}).Concat(System.Text.Encoding.Unicode.GetBytes(value)).ToArray();
+                var header=new byte[10]; Utf8("TXXX").CopyTo(header,0);
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4),body.Length);
+                return [..header,..body];
+            }
+            var id3Body=TextFrame("videos",videoJson).Concat(TextFrame("RATING","4")).ToArray();
+            int id3Length=id3Body.Length;
+            using(var id3=new MemoryStream([73,68,51,3,0,0,(byte)(id3Length>>21&127),(byte)(id3Length>>14&127),(byte)(id3Length>>7&127),(byte)(id3Length&127),..id3Body]))
+            {
+                var m=NativeCore.ReadId3(id3).Tags;
+                Check("MP3 ID3v2.3 TXXX tags and video badge",m["VIDEOS"].Single()==videoJson&&m["RATING"].Single()=="4"&&
+                    new TrackRow(new Track("sample.mp3","",m),0,0).VideoCount==1);
+            }
             // Refresh after queue restoration must not retain stale custom tags.
             var originalSnapshot=snapshot!;
             var originalTrack=player.Current!;

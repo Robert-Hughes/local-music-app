@@ -17,6 +17,13 @@ class NativeCoreIntegrationTest {
     private fun ms(nanos:Long)=nanos/1_000_000.0
     private fun median(times:List<Long>)=ms(times.sorted()[times.size/2])
 
+    @Test fun nativeId3ReadsCustomTextThroughJni() {
+        val body=byteArrayOf(3)+"videos".toByteArray()+byteArrayOf(0)+"[]".toByteArray()
+        val frame="TXXX".toByteArray()+byteArrayOf(0,0,0,body.size.toByte(),0,0)+body
+        val bytes="ID3".toByteArray()+byteArrayOf(4,0,0,0,0,0,frame.size.toByte())+frame
+        assertEquals(listOf("[]"),NativeCore.readId3(ByteArrayInputStream(bytes))["VIDEOS"])
+    }
+
     @Test fun nativeOpusReadsTagsAndDurationThroughJni() {
         fun le(value:Long,bytes:Int)=ByteArray(bytes){i -> ((value shr (i*8)) and 255).toByte()}
         fun text(value:String)=le(value.toByteArray().size.toLong(),4)+value.toByteArray()

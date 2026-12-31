@@ -3,14 +3,14 @@
 `local_music_core` is a library for deterministic local music metadata, collection,
 artwork, search, playback-restore and queue policies. It has no networking and no
 filesystem discovery or playback implementation. Platform adapters own filesystem/SAF
-permissions, metadata for formats other than native FLAC, art decoding, media engine,
+permissions, platform metadata (and duration where needed), art decoding, media engine,
 storage locations and UI. The Rust library never opens a user file by an arbitrary path.
 
 ## C ABI v1 (Windows C#/other hosts)
 
 See [include/local_music_core.h](include/local_music_core.h). The exported symbols
 are `lm_core_abi_version`, `lm_core_call_v1`, `lm_core_read_flac_v1`, `lm_core_read_opus_v1`,
-and `lm_core_free_buffer_v1`. No Rust-owned struct layout is exposed other than
+`lm_core_read_id3_v1`, and `lm_core_free_buffer_v1`. No Rust-owned struct layout is exposed other than
 the two-field C buffer. Check ABI version = **1** before calling. On 64-bit .NET,
 marshal `size_t` as `nuint`, pointers as `IntPtr`; use Cdecl. Pass UTF-8 byte
 buffers with explicit lengths, including for operation names; returned bytes are
@@ -27,7 +27,7 @@ For FLAC, a platform adapter can stream a seekable or nonseekable file into
 Return the number of bytes written, 0 at EOF or -1 on error. Keep the delegate,
 file and GCHandle/context rooted until return. Never allow a managed exception to
 cross the native boundary. Return value is `{"tags":{"TITLE":["..."]},"durationMs":12345}`.
-Only metadata is parsed, never audio. Unknown metadata blocks are skipped. The new Opus reader uses the same callback and JSON contract: Ogg OpusHead/OpusTags are read across laced pages, embedded picture comments omitted from snapshots, and the duration is computed from the end-of-stream granule minus pre-skip. Compressed audio pages are skipped. One logical Opus stream per recording is supported.
+Only metadata is parsed, never audio. Unknown metadata blocks are skipped. The new Opus reader uses the same callback and JSON contract: Ogg OpusHead/OpusTags are read across laced pages, embedded picture comments omitted from snapshots, and the duration is computed from the end-of-stream granule minus pre-skip. Compressed audio pages are skipped. One logical Opus stream per recording is supported. MP3 uses the same callback contract for ID3 user-defined text (TXXX) via the pinned MIT-licensed id3 crate. Reads only the bounded leading ID3 tag (16 MiB maximum), not MPEG audio; artwork is excluded. Descriptions become uppercase tag keys and values retain null-separated text. Platform adapters retain native title, artist, album, genre and duration, merge missing custom keys and tolerate malformed optional tags. MP3 metadata cache version 1 ensures previously scanned files are reread.
 
 ### JSON contract
 

@@ -15,6 +15,7 @@ serde_json = "=1.0.151"
 sha2 = "=0.10.9"
 base64 = "=0.22.1"
 jni = "=0.21.1"
+id3 = { version = "=1.17.6", default-features = false }
 icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
 unicode-general-category = "=1.1.0"
 

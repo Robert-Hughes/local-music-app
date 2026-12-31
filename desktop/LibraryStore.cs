@@ -9,6 +9,7 @@ internal sealed class LibraryStore
     public record MetadataCache(long Modified, long Size, Metadata Metadata, int ReaderVersion = 0);
     private const int Mp4ReaderVersion = 1;
     private const int OpusReaderVersion = 1;
+    private const int Mp3ReaderVersion = 1;
     private record MetadataCacheFile(string Root, Dictionary<string, MetadataCache> Entries);
     private static readonly HashSet<string> AudioExtensions = new(StringComparer.OrdinalIgnoreCase)
         { ".flac", ".mp3", ".m4a", ".aac", ".wav", ".ogg", ".opus", ".alac" };
@@ -52,7 +53,7 @@ internal sealed class LibraryStore
                 Metadata metadata;
                 bool mp4 = IsMp4(f.Path);
                 bool opus = f.Path.EndsWith(".opus", StringComparison.OrdinalIgnoreCase);
-                int readerVersion = mp4 ? Mp4ReaderVersion : opus ? OpusReaderVersion : 0;
+                int readerVersion = mp4 ? Mp4ReaderVersion : opus ? OpusReaderVersion : IsMp3(f.Path) ? Mp3ReaderVersion : 0;
                 try
                 {
                     if (cache.TryGetValue(f.Path, out var existing) && existing.Size == f.Size && existing.Modified == f.Modified && existing.ReaderVersion == readerVersion)
@@ -133,6 +134,8 @@ internal sealed class LibraryStore
 
     private static bool IsMp4(string path) => Path.GetExtension(path).ToLowerInvariant() is ".m4a" or ".alac";
 
+    private static bool IsMp3(string path) => Path.GetExtension(path).Equals(".mp3", StringComparison.OrdinalIgnoreCase);
+
     private static async Task<Metadata> BasicMetadata(string path)
     {
         var f = await StorageFile.GetFileFromPathAsync(path);
@@ -146,6 +149,17 @@ internal sealed class LibraryStore
             using var stream = File.OpenRead(path);
             foreach (var (key, values) in Mp4Metadata.ReadFreeform(stream))
                 tags.TryAdd(key, values);
+        }
+        if (IsMp3(path))
+        {
+            // Malformed optional tags must not discard valid Windows metadata.
+            try
+            {
+                using var stream = File.OpenRead(path);
+                foreach (var (key, values) in NativeCore.ReadId3(stream).Tags)
+                    tags.TryAdd(key, values);
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException) { }
         }
         return new(tags,(long)p.Duration.TotalMilliseconds);
     }

@@ -141,7 +141,8 @@ object MusicRepository {
         val unsorted = music.map { file ->
             val key = file.uri.toString()
             val opus = file.path.endsWith(".opus",true)
-            val stamp = "${file.size}:${file.modified}" + if(opus) ":opus1" else ""
+            val mp3 = file.path.endsWith(".mp3",true)
+            val stamp = "${file.size}:${file.modified}" + when { opus -> ":opus1"; mp3 -> ":mp31"; else -> "" }
             var track: Track? = null
             var metadataRead = true
             val cached = old.optJSONObject(key)
@@ -164,7 +165,12 @@ object MusicRepository {
                             val tags = mapOf("TITLE" to MediaMetadataRetriever.METADATA_KEY_TITLE,"ARTIST" to MediaMetadataRetriever.METADATA_KEY_ARTIST,
                                 "ALBUM" to MediaMetadataRetriever.METADATA_KEY_ALBUM,"GENRE" to MediaMetadataRetriever.METADATA_KEY_GENRE)
                                 .mapNotNull { (k,v) -> retriever.extractMetadata(v)?.let { k to listOf(it) } }.toMap()
-                            Track(file.path,key,tags,retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?:0)
+                            // Preserve platform title/duration if the optional ID3 tag is corrupt.
+                            val merged = tags.toMutableMap()
+                            if (mp3) runCatching {
+                                resolver.openInputStream(file.uri)!!.buffered().use { NativeCore.readId3(it) }
+                            }.getOrNull()?.forEach { (k,v) -> merged.putIfAbsent(k,v) }
+                            Track(file.path,key,merged,retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?:0)
                         } finally { retriever.release() }
                     }
                 } catch(e:Exception) {

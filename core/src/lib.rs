@@ -1,6 +1,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 mod ffi;
 pub mod flac;
+pub mod id3_metadata;
 mod jni_bridge;
 pub mod library;
 pub mod model;

@@ -32,6 +32,10 @@ On Windows use gradlew.bat. Gradle builds both native Android ABIs and a host JN
 
 A normal debug build uses the Android SDK's local debug key. To update an existing installation signed with a separate development key, set LOCALMUSIC_KEYSTORE to its local path before building. When this variable is set, release APKs and AABs use the same explicit external key; without it, release builds are unsigned. Keys should never be committed. A differently signed APK cannot update an installed app of the same application ID.
 
+### MP3 custom metadata (0.8.8)
+
+The shared Rust core reads the leading ID3 tag of MP3 files through the pinned MIT-licensed `id3` crate (picture decoding disabled). This adds custom user-defined TXXX fields such as VIDEOS, ADDED, RATING, MOOD and STYLE on **both Windows and Android**, with uppercase keys and the same value arrays as FLAC/Opus. Standard title, artist, album, genre and duration continue to come from the platform's media metadata and are not overwritten. Malformed or absent optional tags leave those platform fields intact. Both adapters invalidate older MP3 metadata cache entries on the next library scan; files are never modified. ID3v2.3 UTF-16 and ID3v2.4 UTF-8, tag-size limits, JNI and Windows adapter fixtures are covered by tests.
+
 ### Android package migration (0.8.4)
 
 Before the first Google Play upload, the Android namespace/application ID changed from `uk.rob.localmusic` to `uk.robdh.localmusic` (the owner's registered `robdh.uk` domain). The artwork content-provider authority, custom car command IDs and all JNI exports follow the new namespace; the desktop C ABI is unchanged. The normal target SDK is now 36. The same locally held development signing certificate was imported into Play App Signing using the official encrypted PEPK flow, prior to first release. The Console certificate matches the local APK and signed AAB.

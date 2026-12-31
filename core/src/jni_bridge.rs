@@ -1,4 +1,4 @@
-use crate::{call, flac, model::Snapshot, opus, snapshot};
+use crate::{call, flac, id3_metadata, model::Snapshot, opus, snapshot};
 use jni::{
     JNIEnv,
     objects::{JByteArray, JObject, JString, JValue},
@@ -236,5 +236,28 @@ pub extern "system" fn Java_uk_robdh_localmusic_NativeCore_nativeReadOpus<'local
         Ok(Ok(result)) => output(env, result),
         Ok(Err(e)) => Err(e),
         Err(_) => Err("Native Opus reader panicked".into()),
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_uk_robdh_localmusic_NativeCore_nativeReadId3<'local>(
+    mut env: JNIEnv<'local>,
+    _: JObject<'local>,
+    stream: JObject<'local>,
+) -> jstring {
+    let result = catch_unwind(AssertUnwindSafe(|| -> Result<Vec<u8>, String> {
+        let buffer = env.new_byte_array(8192).map_err(|e| e.to_string())?;
+        let mut reader = JavaReader {
+            env: &mut env,
+            stream,
+            buffer,
+        };
+        let tags = id3_metadata::read_id3(&mut reader).map_err(|e| e.to_string())?;
+        serde_json::to_vec(&json!({"tags":tags,"durationMs":0})).map_err(|e| e.to_string())
+    }));
+    run(&mut env, ptr::null_mut(), |env| match result {
+        Ok(Ok(result)) => output(env, result),
+        Ok(Err(e)) => Err(e),
+        Err(_) => Err("Native ID3 reader panicked".into()),
     })
 }
