@@ -25,6 +25,9 @@ internal sealed class XVideoSource(Grid panel, string profile, string id, string
     public string? Quality { get; private set; }
     private string startupStage="not started",lastProbe="not yet attempted";
     private int probeAttempts;
+    private readonly FullscreenGate fullscreen=new();
+    internal string FullscreenAttemptResult {get;private set;}="not attempted";
+    internal CoreWebView2Frame? OfflineWidgetFrame=>offlineFixture!=null&&frames.Count==1?frames[0]:null;
     internal string StartupDiagnostics=>$"{startupStage}; frames={frames.Count}; probes={probeAttempts}; last={lastProbe}";
     public event Action? Ended;
     public event Action<string>? Failed;
@@ -64,6 +67,9 @@ internal sealed class XVideoSource(Grid panel, string profile, string id, string
             await web.EnsureCoreWebView2Async(environment);
             if(finished)return;
             var core=web.CoreWebView2;
+            // Native web fullscreen is limited to the WebView bounds; do not resize
+            // or change the desktop window. A manual entry also consumes the gate.
+            core.ContainsFullScreenElementChanged+=(_,_)=>fullscreen.Observe(core.ContainsFullScreenElement);
             core.IsMuted=true; // don't allow widget defaults to leak audio before synchronisation
             core.SetVirtualHostNameToFolderMapping(Host,offlineFixture??Path.Combine(AppContext.BaseDirectory,"Video"),
                 CoreWebView2HostResourceAccessKind.Deny);
@@ -140,6 +146,56 @@ internal sealed class XVideoSource(Grid panel, string profile, string id, string
             """;
     }
 
+    // One opportunity per source, regardless of whether the control was
+    // accepted, blocked, manually entered, or later exited.
+    internal sealed class FullscreenGate
+    {
+        bool attempted;
+        internal void Observe(bool entered){if(entered)attempted=true;}
+        internal bool TryBegin(bool alreadyFullscreen)
+        {
+            Observe(alreadyFullscreen);
+            if(attempted)return false;
+            attempted=true;return true;
+        }
+    }
+
+    // Only the existing semantic widget button; no native/DevTools click,
+    // synthetic user activation, fullscreen API bypass, or DOM restyling.
+    internal const string FullscreenScript="""
+        (() => {
+            if (location.origin !== 'https://platform.twitter.com' &&
+                location.origin !== 'https://platform.x.com') return 'untrusted';
+            if (document.querySelectorAll('video').length !== 1) return 'no video';
+            if (document.fullscreenElement) return 'already fullscreen';
+            if (!document.fullscreenEnabled) return 'fullscreen unavailable';
+            const labels = new Set(['fullscreen','full screen','enter fullscreen','enter full screen']);
+            const controls = [...document.querySelectorAll('button,[role="button"]')].filter(e => {
+                const label = (e.getAttribute('aria-label') || e.getAttribute('title') || '').trim().toLowerCase();
+                if (!labels.has(label) || e.disabled || e.getAttribute('aria-disabled') === 'true' ||
+                    e.closest('[aria-hidden="true"]')) return false;
+                const style = getComputedStyle(e), rect = e.getBoundingClientRect();
+                return style.display !== 'none' && style.visibility === 'visible' &&
+                       style.opacity !== '0' && rect.width > 0 && rect.height > 0;
+            });
+            if (controls.length !== 1) return 'no unique fullscreen control';
+            controls[0].click();
+            return 'requested';
+        })()
+        """;
+
+    async Task TryFullscreen(CoreWebView2Frame frame,CancellationToken token)
+    {
+        if(finished||view?.CoreWebView2 is not {} core||!fullscreen.TryBegin(core.ContainsFullScreenElement))return;
+        try
+        {
+            var json=await frame.ExecuteScriptAsync(FullscreenScript).AsTask(token).WaitAsync(TimeSpan.FromSeconds(1),token);
+            FullscreenAttemptResult=JsonSerializer.Deserialize<string>(json)??"unavailable";
+        }
+        // Browser fullscreen may require a real click, or the provider may
+        // change the control. This optional attempt must never fail playback.
+        catch(Exception){FullscreenAttemptResult="unavailable";}
+    }
     internal sealed record Sample(double Position,double Duration,bool Paused,bool Ended,bool Seeking,
         int Ready,double Volume,bool Muted,int Height,int Error);
     static readonly JsonSerializerOptions SampleJson=new(){PropertyNameCaseInsensitive=true};
@@ -219,6 +275,7 @@ internal sealed class XVideoSource(Grid panel, string profile, string id, string
                             {
                                 wanted=playing;PlaybackChanged?.Invoke(playing);
                             }
+                            await TryFullscreen(selected,token);
                         }
                     }
                 }

@@ -114,6 +114,15 @@ responses. Unsupported widgets, blocked playback and missing/failed frames
 time out and fall back to another tagged video or local audio at the retained
 position. Quality is informational; the widget chooses its own stream.
 
+An optional one-shot fullscreen request uses the widget's existing visible,
+uniquely labelled Full screen button after playback controls synchronise.
+It remains inside the native WebView2 pane, never resizes the app window,
+and does not hide any widget branding or alter unrelated controls. The
+browser may refuse an automatic click because it lacks genuine browser
+user activation. In that case playback continues unchanged and the widget's
+manual fullscreen button remains available. The adapter never retries if
+the request is refused, if the user enters fullscreen independently, or
+after the user exits fullscreen.
 The offline smoke runner maps the widget origin to a local silent synthetic
 fixture (all unrelated resource requests denied); it checks the origin guard,
 native HTML media controls, adapter startup, rapid command changes and mixed
