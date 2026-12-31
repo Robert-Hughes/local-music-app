@@ -68,7 +68,7 @@ Run the shared Rust tests independently using cargo test --manifest-path core/Ca
 
 ## Roadmap
 
-Additional metadata formats, testing on more Android devices and future desktop support.
+Additional metadata formats, testing on more Android devices and future desktop support. Research only: [audio spectrum visualiser feasibility](docs/AUDIO_VISUALIZER.md).
 
 ## Licence
 
