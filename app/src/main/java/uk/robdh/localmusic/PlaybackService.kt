@@ -349,13 +349,18 @@ class PlaybackService : MediaLibraryService() {
         }
         return actions+entries
     }
-    private fun searchItems(snap:Snapshot,query:String):List<MediaItem> =
-        CarBrowse.matchingLists(orderedLists(snap),query).filter{it.tracks.isNotEmpty()}.map{
+    private fun searchItems(snap:Snapshot,query:String):List<MediaItem> {
+        val scope=CarBrowse.searchScope(snap.tracks,query)
+        return CarBrowse.matchingLists(orderedLists(snap),query).filter{it.tracks.isNotEmpty()}.map{
             action(playlistId(it),"Play ${it.name}",false)
-        } + CarBrowse.search(snap.tracks,query).map{scopedItem(it.value,"tracks",it.index)}
+        } + scope.tracks.mapIndexed{position,track->
+            MusicRepository.item(track).buildUpon().setMediaId(scope.idAt(position)).build()
+        }
+    }
     private fun voiceSelection(snap:Snapshot,query:String):Pair<List<Track>,String> =
         CarBrowse.voiceSelection(snap.tracks,orderedLists(snap),query)
     private fun resolve(snap:Snapshot,item:MediaItem):Track? {
+        if(CarBrowse.isSearchId(item.mediaId))return CarBrowse.resolveSearchId(snap.tracks,item.mediaId)?.let{it.tracks[it.position]}
         val parts=item.mediaId.split("/")
         if(parts.size==4 && parts[0]=="browse")return listFor(snap,parts[1]).getOrNull(parts[2].toIntOrNull()?:-1)?.takeIf{Artwork.id(it.uri)==parts[3]}
         return snap.tracks.firstOrNull{it.uri==item.mediaId}
@@ -549,7 +554,8 @@ class PlaybackService : MediaLibraryService() {
                 val snap=result.getOrNull()
                 val items=if(snap==null)emptyList() else mediaItems.flatMap{item->
                     val query=item.requestMetadata.searchQuery
-                    if(query!=null)voiceSelection(snap,query).first.map(MusicRepository::item)
+                    if(CarBrowse.isSearchId(item.mediaId))listOfNotNull(resolve(snap,item)?.let(MusicRepository::item))
+                    else if(query!=null)voiceSelection(snap,query).first.map(MusicRepository::item)
                     else listOfNotNull(resolve(snap,item)?.let(MusicRepository::item))
                 }
                 handler.post {
@@ -578,16 +584,20 @@ class PlaybackService : MediaLibraryService() {
                 val parts=mediaItems.singleOrNull()?.mediaId?.split("/")
                 val scoped=parts?.size==4 && parts[0]=="browse"
                 val action=parts?.size==3 && parts[0]=="action" && parts[2] in listOf("play","shuffle")
+                val searchId=mediaItems.singleOrNull()?.mediaId?.takeIf(CarBrowse::isSearchId)
+                val search=if(snap!=null && searchId!=null)CarBrowse.resolveSearchId(snap.tracks,searchId) else null
                 val query=mediaItems.singleOrNull()?.requestMetadata?.searchQuery
-                val voice=if(snap!=null && query!=null)voiceSelection(snap,query) else null
+                val voice=if(snap!=null && searchId==null && query!=null)voiceSelection(snap,query) else null
                 val tracks=when {
                     snap==null->emptyList()
+                    searchId!=null->search?.tracks.orEmpty()
                     action->listFor(snap,parts!![1])
                     scoped && resolve(snap,mediaItems[0])!=null->listFor(snap,parts!![1])
                     voice!=null->voice.first
-                    else->mediaItems.mapNotNull{resolve(snap,it)}
+                    else->mediaItems.mapNotNull{resolve(snap,it)}.takeIf{it.size==mediaItems.size}.orEmpty()
                 }
                 val index=when {
+                    searchId!=null->search?.position?:0
                     action->0
                     scoped->parts!![2].toIntOrNull()?:0
                     query!=null->0
@@ -602,6 +612,7 @@ class PlaybackService : MediaLibraryService() {
                 val items=tracks.map(MusicRepository::item)
                 val title=when {
                     snap==null->null
+                    searchId!=null->search?.title
                     action||scoped->listTitle(snap,parts!![1])
                     voice!=null->voice.second
                     controller.uid==Process.myUid()->mediaItems.firstOrNull()?.requestMetadata?.extras

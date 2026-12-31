@@ -26,6 +26,22 @@ class PhoneHomeTest {
         assertNull(cards.last().artwork)
     }
 
+    @Test fun selectingFilteredOccurrenceQueuesExactlyTheDisplayOrderWhileButtonsIgnoreFilters() {
+        val snap=Snapshot(listOf(a,b,c),listOf(MusicList("Main",listOf(b,a,c,b))),emptyList())
+        // Two occurrences of the same ID are distinct selections.
+        val shown=listOf(b,b)
+        val clicked=PhoneHome.selectedTrackQueue(shown,1,"Main","  example  ",true)!!
+        assertEquals(shown,clicked.tracks)
+        assertEquals(1,clicked.position)
+        assertEquals("Main · Search: example",clicked.title)
+        assertEquals(DetailQueue(listOf(b,a,c,b),"Main",0),PhoneHome.collectionQueue(snap,"Main",false))
+        assertEquals(DetailQueue(listOf(a,b,c),"Library",0),PhoneHome.collectionQueue(snap,"Main",true))
+        assertEquals("Library (filtered)",PhoneHome.selectedTrackQueue(shown,0,"Library","",true)?.title)
+        assertEquals("Main",PhoneHome.selectedTrackQueue(snap.lists[0].tracks,1,"Main","",false)?.title)
+        assertNull(PhoneHome.selectedTrackQueue(shown,2,"Main","",false))
+        assertNull(PhoneHome.selectedTrackQueue(emptyList(),0,"Main","nothing",false))
+    }
+
     @Test fun doesNotFabricatePlaylistCardsAndPreservesNamedLibraryPlaylist() {
         val snapshot=Snapshot(listOf(a),listOf(MusicList("Library",listOf(a))),emptyList())
         val cards=PhoneHome.collections(snapshot)

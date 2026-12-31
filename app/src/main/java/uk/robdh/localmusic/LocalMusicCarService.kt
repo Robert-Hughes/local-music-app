@@ -273,9 +273,12 @@ internal class MusicScreen(private val model: LocalMusicCarSession, val view: Vi
         .setOnClickListener { go(View.Playlist(id, title)) }.build()
 
     private fun trackRow(track: Track, id: String, index: Int): Row =
+        trackRow(track,"browse/$id/$index/" + Artwork.id(track.uri))
+
+    private fun trackRow(track: Track, mediaId: String): Row =
         Row.Builder().setTitle(track.title).addText(track.artist)
             .setImage(CarIcon.Builder(IconCompat.createWithContentUri(Artwork.uri(track))).build(), Row.IMAGE_TYPE_LARGE)
-            .setOnClickListener { model.play("browse/$id/$index/" + Artwork.id(track.uri)) }.build()
+            .setOnClickListener { model.play(mediaId) }.build()
 
     override fun onGetTemplate(): Template = when(val current = view) {
         View.Home -> {
@@ -352,11 +355,12 @@ internal class MusicScreen(private val model: LocalMusicCarSession, val view: Vi
                 override fun onSearchTextChanged(searchText: String) { /* Keep the host keyboard open; refresh results only when the query is submitted. */ }
                 override fun onSearchSubmitted(searchText: String) { if(searchText != searchQuery) { searchQuery = searchText; pageStart = 0 }; searchSubmitted = true; invalidate() }
             }
-            val matches = CarBrowse.search(model.snapshot?.tracks.orEmpty(), searchQuery)
+            val scope = CarBrowse.searchScope(model.snapshot?.tracks.orEmpty(), searchQuery)
+            val matches = scope.tracks
             val start = pageStart ?: 0
             val rows = mutableListOf<Row>()
             if(start > 0) rows += plain("Previous matches") { pageStart = (start-pageSize).coerceAtLeast(0); invalidate() }
-            rows += matches.drop(start).take(pageSize).map { trackRow(it.value, "tracks", it.index) }
+            rows += matches.drop(start).take(pageSize).mapIndexed { offset, track -> trackRow(track, scope.idAt(start + offset)) }
             if(start+pageSize < matches.size) rows += plain("More matches") { pageStart = start+pageSize; invalidate() }
             if (carContext.carAppApiLevel >= 9) {
                 SectionedItemTemplate.Builder()

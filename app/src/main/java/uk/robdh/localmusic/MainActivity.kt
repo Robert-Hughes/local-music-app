@@ -586,7 +586,7 @@ class MainActivity:Activity(){
         val priorUri=visibleTracks.getOrNull(priorIndex)?.uri
         val priorTop=trackList.getChildAt(0)?.top?:0
         val list=if(libraryMode)null else snap.lists.firstOrNull{it.name==currentList}
-        val base=if(libraryMode)snap.tracks else list?.tracks.orEmpty()
+        val base=PhoneHome.detailTracks(snap,currentList,libraryMode)
         val filtered=if(!ratingFilter&&!christmasFilter&&query.isBlank())base
             else NativeCore.phoneFilter(base,query,ratingFilter,christmasFilter)
         visibleTracks=filtered
@@ -688,13 +688,17 @@ class MainActivity:Activity(){
         c.setMediaItems(items,position,0L);c.prepare();c.play()
     }
 
-    private fun detailSource()=(if(libraryMode)"Library" else currentList)+
-        if(query.isNotBlank()||ratingFilter||christmasFilter)" (filtered)" else ""
+    private fun collectionSource()=if(libraryMode)"Library" else currentList
 
-    private fun startTrack(position:Int)=playTracks(visibleTracks,detailSource(),position)
+    // An individual selection uses the exact visible occurrence; collection actions ignore filters.
+    private fun startTrack(position:Int){
+        PhoneHome.selectedTrackQueue(visibleTracks,position,collectionSource(),query,ratingFilter||christmasFilter)?.let{
+            playTracks(it.tracks,it.title,it.position)
+        }
+    }
     private fun startList(shuffled:Boolean){
-        if(visibleTracks.isEmpty())return
-        playTracks(visibleTracks,detailSource(),0,shuffled)
+        val snap=snapshot?:return
+        PhoneHome.collectionQueue(snap,currentList,libraryMode)?.let{playTracks(it.tracks,it.title,it.position,shuffled)}
     }
 
     private fun showQueue(){

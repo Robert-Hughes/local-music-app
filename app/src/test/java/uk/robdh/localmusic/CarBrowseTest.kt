@@ -60,6 +60,34 @@ class CarBrowseTest {
         assertEquals(listOf(a) to "Search results",CarBrowse.voiceSelection(tracks,lists,"Alice"))
         assertEquals(emptyList<Track>() to "Search results",CarBrowse.voiceSelection(tracks,lists,"unknown recording"))
     }
+    @Test fun selectingAnySearchPageUsesAllMatchesAndExactOccurrence() {
+        val a=track("A","Alice"); val b=track("B","Alice"); val other=track("C","Bob")
+        val tracks=listOf(a,other,b,a)
+        val scope=CarBrowse.searchScope(tracks,"  Alice  ")
+        assertEquals(listOf(a,b,a),scope.tracks)
+        // Page two, offset 0, duplicates the first result; must start at occurrence two.
+        val result=CarBrowse.resolveSearchId(tracks,scope.idAt(2))!!
+        assertEquals(listOf(a,b,a),result.tracks)
+        assertEquals(2,result.position)
+        assertEquals("Library · Search: Alice",result.title)
+        assertNotEquals(scope.idAt(0),scope.idAt(2))
+        assertNull(CarBrowse.resolveSearchId(listOf(b,other,a,a),scope.idAt(2)))
+        assertNull(CarBrowse.resolveSearchId(listOf(a,other,b),scope.idAt(2)))
+        assertNull(CarBrowse.resolveSearchId(tracks,scope.idAt(2).replace("/2/","/99/")))
+        assertNull(CarBrowse.resolveSearchId(tracks,"search/not+base64/0/invalid"))
+    }
+
+    @Test fun searchIdsRoundTripUnicodeAndSlashQuery() {
+        val song=track("Sun / Moon","Étoile")
+        val query="Sun / Moon Étoile"
+        val scope=CarBrowse.searchScope(listOf(song),query)
+        // The query itself cannot introduce an extra path component.
+        val id=scope.idAt(0)
+        assertEquals(4,id.split('/').size)
+        assertEquals(CarBrowse.SearchSelection(listOf(song),0,"Library · Search: $query"),
+            CarBrowse.resolveSearchId(listOf(song),id))
+    }
+
     @Test fun playlistNamesMatchWithoutSorting() {
         val lists=listOf(MusicList("Christmas II",emptyList()),MusicList("Main",emptyList()),MusicList("Christmas",emptyList()))
         assertEquals(listOf("Christmas II","Christmas"),CarBrowse.matchingLists(lists,"CHRISTMAS").map{it.name})
