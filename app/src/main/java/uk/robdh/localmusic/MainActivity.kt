@@ -592,8 +592,10 @@ class MainActivity:Activity(){
         visibleTracks=filtered
         librarySummary.text=resources.getQuantityString(R.plurals.indexed_tracks,snap.tracks.size,snap.tracks.size)
         heroTitle.text=currentList.uppercase()
-        val total=visibleTracks.sumOf{it.durationMs.coerceAtLeast(0)}
-        heroInfo.text=resources.getQuantityString(R.plurals.hero_song_count,visibleTracks.size,visibleTracks.size,if(total>0)getString(R.string.status_detail,durationLong(total))else "")
+        // The hero describes the complete collection; its Play/Shuffle actions
+        // are intentionally not filtered. The status line shows visible results.
+        val total=base.sumOf{it.durationMs.coerceAtLeast(0)}
+        heroInfo.text=resources.getQuantityString(R.plurals.hero_song_count,base.size,base.size,if(total>0)getString(R.string.status_detail,durationLong(total))else "")
         val art=list?.artwork
         val artKey=art?.cacheKey ?: "generic:$currentList"
         if(!libraryMode && artKey!=heroKey) {
