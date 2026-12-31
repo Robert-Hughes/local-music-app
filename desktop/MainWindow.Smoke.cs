@@ -84,6 +84,27 @@ internal sealed partial class MainWindow
             SelectCollection(stress);
             await player.StartCollection(stress,false,500);
             await player.SetPlaying(false);
+            await Task.Delay(350);
+            Check("matching fast-scroll rails for large playlist and queue",trackScroll.Available&&queueScroll.Available&&
+                FastScrollHost.PositionLabel(0,981)=="1/981"&&FastScrollHost.PositionLabel(0.5,981)=="491/981"&&
+                FastScrollHost.PositionLabel(1,981)=="981/981"&&FastScrollHost.PositionLabel(1,0)=="");
+            var trackViewer=FindScrollViewer(trackList)!;var queueViewer=FindScrollViewer(queueList)!;
+            trackViewer.ChangeView(null,trackViewer.ScrollableHeight*0.6,null,true);
+            queueViewer.ChangeView(null,queueViewer.ScrollableHeight*0.3,null,true);
+            await Task.Delay(300);
+            Check("each rail follows its independent native scroll position",Math.Abs(trackScroll.Progress-0.6)<0.04&&
+                Math.Abs(queueScroll.Progress-0.3)<0.04&&!trackScroll.PreviewVisible&&!queueScroll.PreviewVisible,
+                new{trackScroll.Progress,queueProgress=queueScroll.Progress});
+            foreach(var fast in new[]{trackScroll,queueScroll})
+            {
+                fast.BeginDrag(0);
+                Check("fast-scroll preview shows first track while dragging",fast.PreviewVisible&&fast.PreviewLabel=="1/981");
+                fast.Seek(fast.Root.ActualHeight);
+                Check("fast-scroll preview reaches last track",fast.PreviewVisible&&fast.PreviewLabel=="981/981");
+                fast.EndDrag();
+                await Task.Delay(200);
+                Check("fast-scroll releases preview and reaches bottom",!fast.PreviewVisible&&fast.Progress>0.98);
+            }
             var trackSource=trackList.ItemsSource;
             var stressQueueSource=queueList.ItemsSource;
             var intervals=new List<double>();
@@ -160,6 +181,7 @@ internal sealed partial class MainWindow
             SelectCollection(main);
             search.Text="second";RefreshTracks();
             Check("native index search preserves duplicates",visibleRows.Count==2,visibleRows.Count);
+            await Task.Delay(300);Check("short filtered list hides fast-scroll rail",!trackScroll.Available);
             var filteredTracks=visibleRows.Select(r=>r.Track.Path).ToArray();
             trackList.SelectedItem=visibleRows[1];
             await PlaySelected();

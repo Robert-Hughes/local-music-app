@@ -50,6 +50,7 @@ internal sealed partial class MainWindow : Window
     private TextBlock nowTitle=null!,nowArtist=null!,elapsed=null!,duration=null!,queueTitle=null!,queueCount=null!;
     private TextBox search=null!;
     private ListView trackList=null!,queueList=null!;
+    private FastScrollHost trackScroll=null!,queueScroll=null!;
     private Image collectionArt=null!,playingArt=null!;
     private Button folderButton=null!,refreshButton=null!,playCollection=null!,shuffleCollection=null!;
     private Button playbackButton=null!,queueButton=null!;
@@ -156,7 +157,7 @@ internal sealed partial class MainWindow : Window
         Add(heroGrid,info,0,1);Add(grid,Card(heroGrid),1);
         var tracksTop=new Grid();tracksTop.ColumnDefinitions.Add(StarCol());tracksTop.ColumnDefinitions.Add(AutoCol());
         Add(tracksTop,Text("TRACKS",11,Muted,true));trackCount=Text("0 songs",12,Muted);Add(tracksTop,trackCount,0,1);Add(grid,tracksTop,2);
-        var rowHeader=new Grid{ColumnSpacing=12,Margin=new Thickness(9,0,18,0)};
+        var rowHeader=new Grid{ColumnSpacing=12,Margin=new Thickness(9,0,30,0)};
         rowHeader.ColumnDefinitions.Add(new(){Width=new GridLength(38)});
         rowHeader.ColumnDefinitions.Add(new(){Width=new GridLength(44)});
         rowHeader.ColumnDefinitions.Add(StarCol());rowHeader.ColumnDefinitions.Add(new(){Width=new GridLength(56)});
@@ -165,7 +166,7 @@ internal sealed partial class MainWindow : Window
         Add(grid,rowHeader,3);
         var listHost=new Grid();
         trackList=CreateList();trackList.DoubleTapped+=async(_,_)=>await PlaySelected();trackList.KeyDown+=async(_,e)=>{if(e.Key==VirtualKey.Enter){e.Handled=true;await PlaySelected();}};
-        listHost.Children.Add(trackList);
+        trackScroll=new FastScrollHost(trackList);listHost.Children.Add(trackScroll.Root);
         emptyText=Text("Select a music folder to browse your collection.",15,Muted);
         emptyText.HorizontalAlignment=HorizontalAlignment.Center;emptyText.TextWrapping=TextWrapping.Wrap;
         emptyText.IsHitTestVisible=false;listHost.Children.Add(emptyText);Add(grid,listHost,4);
@@ -184,7 +185,7 @@ internal sealed partial class MainWindow : Window
         summary.Children.Add(queueTitle);summary.Children.Add(queueCount);Add(queuePanel,summary,1);
         queueList=CreateList(true);queueList.DoubleTapped+=async(_,_)=>{if(queueList.SelectedItem is TrackRow row)await player.PlayQueueIndex(row.MemberIndex);};
         queueList.KeyDown+=async(_,e)=>{if(e.Key==VirtualKey.Enter&&queueList.SelectedItem is TrackRow row){e.Handled=true;await player.PlayQueueIndex(row.MemberIndex);}};
-        Add(queuePanel,queueList,2);return queuePanel;
+        queueScroll=new FastScrollHost(queueList);Add(queuePanel,queueScroll.Root,2);return queuePanel;
     }
 
     private UIElement BuildPlayer()
