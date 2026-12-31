@@ -245,7 +245,6 @@ internal sealed partial class MainWindow
                 VideoLink.Prioritise(mixedLinks,"lyrics")[0]==mixedLinks[1]);
             Check("X quality label doesn't claim YouTube quality",
                 QualityTooltip("1080p",true)=="X quality: 1080p");
-            await TestXSource(Check);
             var badgeRow=new TrackRow(sample,0,0);
             var emptyBadgeRow=new TrackRow(sample with {Tags=new Dictionary<string,List<string>>()},0,0);
             var invalidBadgeRow=new TrackRow(sample with {Tags=new Dictionary<string,List<string>>{
@@ -299,6 +298,8 @@ internal sealed partial class MainWindow
             Check("Now Playing artwork fits the content area",largeArt.ActualWidth>=200&&
                 Math.Abs(largeArt.ActualWidth-largeArt.ActualHeight)<1&&
                 Math.Abs(videoPanel.Width/videoPanel.Height-16d/9)<0.01);
+            // Exercise WebView2 with the same visible Now Playing layout as a real video.
+            await TestXSource(Check);
             bool wasLibraryQueueVisible=queueVisible;
             ToggleQueue();Check("Now Playing can open its own queue",nowQueueVisible&&queueVisible==wasLibraryQueueVisible);
             ToggleQueue();Check("Now Playing queue closes independently",!nowQueueVisible&&queueVisible==wasLibraryQueueVisible);

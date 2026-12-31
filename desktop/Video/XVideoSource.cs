@@ -23,6 +23,9 @@ internal sealed class XVideoSource(Grid panel, string profile, string id, string
     public long Duration { get; private set; }
     public bool Playing { get; private set; }
     public string? Quality { get; private set; }
+    private string startupStage="not started",lastProbe="not yet attempted";
+    private int probeAttempts;
+    internal string StartupDiagnostics=>$"{startupStage}; frames={frames.Count}; probes={probeAttempts}; last={lastProbe}";
     public event Action? Ended;
     public event Action<string>? Failed;
     public event Action<bool>? PlaybackChanged;
@@ -52,10 +55,12 @@ internal sealed class XVideoSource(Grid panel, string profile, string id, string
             WatchStartup();
             // Use the existing shared browser environment/profile. No extra
             // flags, authentication, media-request interception or URL extraction.
+            startupStage="creating environment";
             var environment=await CoreWebView2Environment.CreateWithOptionsAsync(
                 null,Path.Combine(profile,"WebView2"),new CoreWebView2EnvironmentOptions
                 {AdditionalBrowserArguments="--autoplay-policy=no-user-gesture-required"});
             if(finished)return;
+            startupStage="initialising WebView2";
             await web.EnsureCoreWebView2Async(environment);
             if(finished)return;
             var core=web.CoreWebView2;
@@ -78,10 +83,11 @@ internal sealed class XVideoSource(Grid panel, string profile, string id, string
                 };
             }
             core.NavigationStarting+=(_,e)=>e.Cancel=e.Uri!=Page;
-            core.NavigationCompleted+=(_,e)=>{if(!e.IsSuccess)Fail("X widget page unavailable");};
+            core.NavigationCompleted+=(_,e)=>{startupStage=e.IsSuccess?"page navigated":"page navigation failed";if(!e.IsSuccess)Fail("X widget page unavailable");};
             core.ProcessFailed+=(_,_)=>Fail("X widget browser unavailable");
             core.NewWindowRequested+=(_,e)=>e.Handled=true;
             core.FrameCreated+=(_,e)=>AddFrame(e.Frame);
+            startupStage="navigating offline/widget page";
             core.Navigate(Page);
             await Poll(lifetime.Token);
         }
@@ -223,16 +229,19 @@ internal sealed class XVideoSource(Grid panel, string profile, string id, string
         }
     }
 
-    static async Task<Sample?> ReadFrame(CoreWebView2Frame frame,string script,CancellationToken token)
+    async Task<Sample?> ReadFrame(CoreWebView2Frame frame,string script,CancellationToken token)
     {
         try
         {
-            if(frame.IsDestroyed()!=0)return null;
+            probeAttempts++;
+            if(frame.IsDestroyed()!=0){lastProbe="frame destroyed";return null;}
             var json=await frame.ExecuteScriptAsync(script).AsTask(token).WaitAsync(TimeSpan.FromSeconds(2),token);
-            return JsonSerializer.Deserialize<Sample>(json,SampleJson);
+            var sample=JsonSerializer.Deserialize<Sample>(json,SampleJson);
+            lastProbe=sample is null?"frame not usable or origin mismatch":"media state returned";
+            return sample;
         }
         catch(OperationCanceledException){throw;}
-        catch(Exception){return null;}
+        catch(Exception ex){lastProbe=ex.GetType().Name;return null;}
     }
 
     internal static string DescribeError(int code)=>code switch

@@ -28,9 +28,9 @@ internal sealed partial class MainWindow
         source.Failed+=message=>failed=message;
         source.SetVolume(27,true);
         source.Start(2100,false);
-        async Task<bool> WaitFor(Func<bool> predicate)
+        async Task<bool> WaitFor(Func<bool> predicate,int milliseconds=10000)
         {
-            for(var i=0;i<120;i++)
+            for(var i=0;i<milliseconds/150;i++)
             {
                 if(failed!=null)return false;
                 if(predicate())return true;
@@ -39,9 +39,9 @@ internal sealed partial class MainWindow
             return false;
         }
         bool Ready()=>videoPanel.Children.FirstOrDefault() is WebView2 b&&b.CoreWebView2 is {} c&&!c.IsMuted;
-        bool opened=await WaitFor(()=>Ready()&&source.Duration==10000&&!source.Playing);
+        bool opened=await WaitFor(()=>Ready()&&source.Duration==10000&&!source.Playing,22000);
         check("X adapter confirms paused startup, initial seek, volume and mute",
-            opened&&Math.Abs(source.Position-2100)<100,new{source.Position,source.Duration,failed});
+            opened&&Math.Abs(source.Position-2100)<100,new{source.Position,source.Duration,failed,source.StartupDiagnostics,panelWidth=videoPanel.ActualWidth,panelHeight=videoPanel.ActualHeight});
         if(!opened)return;
         var browser=(WebView2)videoPanel.Children[0];
         var guard=await browser.CoreWebView2.ExecuteScriptAsync(XVideoSource.Script(true,true,1000,50,false));
