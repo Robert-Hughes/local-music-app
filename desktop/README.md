@@ -80,3 +80,9 @@ Fix: mark the local source dirty when gain or mute changes while video is active
 The optional LOCAL_MUSIC_HANDOVER_TRACE diagnostic now records per-session peak/gain/mute/state for the local process and its WebView process family alongside endpoint peaks. It stores numerical samples only, not audio. Normal builds do not enable tracing.
 
 The Now Playing VIDEO MODE label has a tooltip for current quality reported by the YouTube onPlaybackQualityChange event. Auto remains in use; the supported YouTube iframe API no longer permits forcing a quality or retrieving it directly. See https://developers.google.com/youtube/iframe_api_revision_history. When no event has arrived the tooltip explicitly reports Auto rather than implying a known resolution.
+
+### Playlist current-track marker and YouTube errors
+
+Playlist rows use the same cobalt triangle as the queue, in the fixed number column without shifting artwork or text. The marker follows the current audio identity across views, search and metadata refresh. Within the source collection, the current queue index distinguishes repeated occurrences; like the queue, the marker remains while paused. Android already highlights the current track using tinted row/title styling.
+
+Known YouTube iframe error codes (2, 5, 100, 101/150, 153) are interpreted in the video-unavailable status while retaining the numeric code; unknown codes remain diagnosable. When an owner disallows embedding, the player falls back to local audio instead of trying to bypass the restriction. See https://developers.google.com/youtube/iframe_api_reference#onError.

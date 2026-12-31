@@ -22,7 +22,20 @@ public sealed class TrackRow : INotifyPropertyChanged
     public string Duration => Track.DisplayDuration;
     public string Number => $"{Index+1:N0}";
     private string activeMark="";
-    public string ActiveMark {get=>activeMark;set{if(activeMark==value)return;activeMark=value;PropertyChanged?.Invoke(this,new(nameof(ActiveMark)));}}
+    public string ActiveMark
+    {
+        get=>activeMark;
+        set
+        {
+            if(activeMark==value)return;
+            activeMark=value;
+            PropertyChanged?.Invoke(this,new(nameof(ActiveMark)));
+            PropertyChanged?.Invoke(this,new(nameof(ActiveMarkVisibility)));
+            PropertyChanged?.Invoke(this,new(nameof(NumberVisibility)));
+        }
+    }
+    public Visibility ActiveMarkVisibility => string.IsNullOrEmpty(activeMark)?Visibility.Collapsed:Visibility.Visible;
+    public Visibility NumberVisibility => string.IsNullOrEmpty(activeMark)?Visibility.Visible:Visibility.Collapsed;
     private ImageSource? art;
     public ImageSource? Art {get=>art;set{art=value;PropertyChanged?.Invoke(this,new(nameof(Art)));}}
     public bool ArtLoaded {get;set;}

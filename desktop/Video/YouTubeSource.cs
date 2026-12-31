@@ -105,6 +105,17 @@ internal sealed class YouTubeSource(Grid panel, string profile, string id) : IVi
         Failed?.Invoke(message);
     }
 
+    internal static string DescribeError(int? code) => code switch
+    {
+        2 => "YouTube error 2: invalid video ID or request parameter",
+        5 => "YouTube error 5: the HTML5 player could not play this video",
+        100 => "YouTube error 100: the video was removed or is private",
+        101 or 150 => $"YouTube error {code}: the video owner does not allow embedded playback",
+        153 => "YouTube error 153: the player request lacks client identification (HTTP Referer)",
+        int number => $"YouTube error {number}: unexpected playback failure",
+        null => "Cannot reach YouTube"
+    };
+
     void Receive(string json)
     {
         using var doc = JsonDocument.Parse(json);
@@ -115,7 +126,7 @@ internal sealed class YouTubeSource(Grid panel, string profile, string id) : IVi
         {
             case "ready": ready = true; TrackProcessIds(); SendVolume(); Send(Position); break;
             case "quality": Quality=msg.TryGetProperty("quality",out var q)&&q.ValueKind==JsonValueKind.String?q.GetString():null; break;
-            case "error": Fail(msg.TryGetProperty("code", out var code) ? $"YouTube error {code}" : "Cannot reach YouTube"); break;
+            case "error": Fail(DescribeError(msg.TryGetProperty("code", out var code) && code.ValueKind==JsonValueKind.Number && code.TryGetInt32(out var number) ? number : null)); break;
             case "ended":
                 Playing = wanted = false;
                 Ended?.Invoke();

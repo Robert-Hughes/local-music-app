@@ -21,7 +21,7 @@ internal sealed partial class MainWindow
         public void Start(long position,bool play){Position=position;Playing=play;}
         public void Seek(long position)=>Position=position;
         public void SetPlaying(bool play)=>Playing=play;
-        public void Reject()=>Failed?.Invoke("embed rejected");
+        public void Reject(string message="embed rejected")=>Failed?.Invoke(message);
         public void Dispose()=>Closed=true;
     }
     private async Task SmokeTest(string reportPath)
@@ -152,6 +152,15 @@ internal sealed partial class MainWindow
             await player.StartCollection(main,false);
             await Task.Delay(450);
             Check("decoder playback started",player.IsPlaying&&player.Duration>0,new{player.Position,player.Duration});
+            Check("playlist marks only active occurrence, including a repeated track",visibleRows.Count(r=>r.ActiveMark=="\u25B6")==1&&visibleRows[0].ActiveMarkVisibility==Visibility.Visible&&visibleRows[0].NumberVisibility==Visibility.Collapsed&&visibleRows[2].ActiveMark=="");
+            var markedSource=trackList.ItemsSource;
+            await player.PlayQueueIndex(2);
+            Check("playlist marker follows queue navigation without rebuilding rows",ReferenceEquals(markedSource,trackList.ItemsSource)&&visibleRows[0].ActiveMark==""&&visibleRows[2].ActiveMark=="\u25B6");
+            await player.PlayQueueIndex(0);
+            search.Text="second";RefreshTracks();
+            Check("filtered playlist marks no other recording",visibleRows.All(r=>r.Track.Path==player.Current!.Path||r.ActiveMark==""));
+            search.Text="";RefreshTracks();
+            Check("playlist refresh restores current marker",visibleRows[0].ActiveMark=="\u25B6"&&visibleRows[2].ActiveMark=="");
             await player.SetPlaying(false);
             Check("pause",!player.IsPlaying&&!PauseIcon());
             await player.Seek(1700);
@@ -225,6 +234,14 @@ internal sealed partial class MainWindow
                 content.DataContext=emptyBadgeRow;
                 Check("recycled untagged row hides badge",badge.Visibility==Microsoft.UI.Xaml.Visibility.Collapsed);
             }
+            var playlistTemplate=(FrameworkElement)((DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(RowTemplate)).LoadContent();
+            playlistTemplate.DataContext=badgeRow;
+            var playingMark=(TextBlock)playlistTemplate.FindName("PlaylistActiveMark");
+            badgeRow.ActiveMark="\u25B6";
+            Check("playlist playing triangle binds in actual row template",playingMark.Text=="\u25B6"&&playingMark.Visibility==Visibility.Visible);
+            playlistTemplate.DataContext=emptyBadgeRow;
+            Check("recycled non-current playlist row hides triangle",playingMark.Visibility==Visibility.Collapsed&&playingMark.Text=="");
+            badgeRow.ActiveMark="";
             var links=VideoLink.Read(sample);
             Check("video order and invalid entry handling",links.Length==2&&links[0].Kind=="music");
             Check("video preference and fallback",VideoLink.Prioritise(links,"lyrics")[0].Kind=="lyrics"&&
@@ -255,6 +272,15 @@ internal sealed partial class MainWindow
             bool wasLibraryQueueVisible=queueVisible;
             ToggleQueue();Check("Now Playing can open its own queue",nowQueueVisible&&queueVisible==wasLibraryQueueVisible);
             ToggleQueue();Check("Now Playing queue closes independently",!nowQueueVisible&&queueVisible==wasLibraryQueueVisible);
+            var expectedErrors=new Dictionary<int,string>{
+                [2]="invalid video ID", [5]="HTML5 player", [100]="removed or is private",
+                [101]="does not allow embedded playback", [150]="does not allow embedded playback",
+                [153]="client identification", [999]="unexpected playback failure"
+            };
+            foreach(var (code,reason) in expectedErrors)
+                Check($"YouTube error {code} explains failure",YouTubeSource.DescribeError(code).Contains($"error {code}:")&&
+                    YouTubeSource.DescribeError(code).Contains(reason),YouTubeSource.DescribeError(code));
+            Check("YouTube missing error code has connection fallback",YouTubeSource.DescribeError(null)=="Cannot reach YouTube");
             using(var probe=new YouTubeSource(new Grid(),state.DirectoryPath,"xSdHina-fTk"))
             {
                 probe.Seek(5000);
@@ -330,6 +356,14 @@ internal sealed partial class MainWindow
                 await player.SetVideoMode(false);
                 await player.SetVideoMode(true);
                 Check("selected kind survives switching video mode",player.ActiveLink==links[0]&&player.Preference=="music");
+                alternatives[^1].Reject(YouTubeSource.DescribeError(150));
+                await Task.Delay(200);
+                alternatives[^1].Reject(YouTubeSource.DescribeError(150));
+                await Task.Delay(350);
+                Check("explained embed failure reaches visible status and returns to local audio",!player.ShowingVideo&&!player.IsPlaying&&
+                    status.Text.Contains("YouTube error 150: the video owner does not allow embedded playback")&&status.Text.Contains("Using local audio."),status.Text);
+                await player.SetVideoMode(false);
+                await player.SetVideoMode(true);
                 if(Environment.GetEnvironmentVariable("LOCAL_MUSIC_HANDOVER_PROBE")=="1")
                 {
                     await player.SetVideoMode(false);
@@ -495,7 +529,7 @@ internal sealed partial class MainWindow
                     await Task.Delay(700);
                 }
                 Check("video embed error returns to paused audio",player.VideoMode&&!player.ShowingVideo&&
-                    !player.IsPlaying&&Math.Abs(player.Position-1700)<500&&status.Text.Contains("101"),status.Text);
+                    !player.IsPlaying&&Math.Abs(player.Position-1700)<500&&status.Text.Contains("101")&&status.Text.Contains("does not allow embedded playback"),status.Text);
                 await player.SetVideoMode(false);
                 player.Queue[player.Index]=original;
             }

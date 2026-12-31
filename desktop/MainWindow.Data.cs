@@ -202,6 +202,7 @@ internal sealed partial class MainWindow
             visibleRows=current.Members.Select((track,position)=>(track,position))
                 .Where(p=>matches?.Contains(p.track)??true)
                 .Select(p=>CreateRow(snapshot.Tracks[p.track],p.position,p.position,false)).ToArray();
+            UpdatePlaylistActiveMarks();
             trackList.ItemsSource=visibleRows;
             emptyText.Text=filter?"No matching songs":"No songs in this collection";
             emptyText.Visibility=visibleRows.Count==0?Visibility.Visible:Visibility.Collapsed;
@@ -227,7 +228,10 @@ internal sealed partial class MainWindow
       <ColumnDefinition Width="*"/>
       <ColumnDefinition Width="56"/>
     </Grid.ColumnDefinitions>
-    <TextBlock Text="{Binding Number}" Foreground="#706D66" FontSize="12" VerticalAlignment="Center"/>
+    <Grid>
+      <TextBlock Text="{Binding Number}" Foreground="#706D66" FontSize="12" VerticalAlignment="Center" Visibility="{Binding NumberVisibility}"/>
+      <TextBlock x:Name="PlaylistActiveMark" Text="{Binding ActiveMark}" Foreground="#123ACD" FontSize="18" VerticalAlignment="Center" Visibility="{Binding ActiveMarkVisibility}" AutomationProperties.Name="Current track"/>
+    </Grid>
     <Border Grid.Column="1" Background="#E9E0D2" CornerRadius="6" Height="44" Width="44">
       <Grid><TextBlock Text="♪" Foreground="#123ACD" FontSize="23" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         <Image Source="{Binding Art}" Stretch="UniformToFill"/></Grid>
@@ -369,6 +373,7 @@ internal sealed partial class MainWindow
         ToolTipService.SetToolTip(videoOptions,"Choose video for this track");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(videoButton,hint);
         if(player.Busy){pendingSeek=null;seekTimer.Stop();}
+        UpdatePlaylistActiveMarks();
         UpdateQueue();UpdateTime();
         if(lastTrackUri!=track?.Uri)
         {
@@ -390,6 +395,20 @@ internal sealed partial class MainWindow
             }
         }
         UpdateQueue();UpdateTime();
+    }
+
+    private void UpdatePlaylistActiveMarks()
+    {
+        var active=player.Current;
+        // Use the stable audio identity, not row/reference identity: search, refresh
+        // and other playlists can recreate rows. When viewing the source collection,
+        // distinguish repeated occurrences using the queue/member index.
+        bool sameOccurrence=active is not null&&current is not null&&snapshot is not null&&
+            current.Title==player.Title&&player.Index>=0&&player.Index<current.Members.Length&&
+            StringComparer.Ordinal.Equals(snapshot.Tracks[current.Members[player.Index]].Path,active.Path);
+        foreach(var row in visibleRows)
+            row.ActiveMark=active is not null&&StringComparer.Ordinal.Equals(row.Track.Path,active.Path)&&
+                (!sameOccurrence||row.MemberIndex==player.Index)?"\u25B6":"";
     }
 
     private TrackRow CreateRow(Track track,int position,int member,bool queue)
