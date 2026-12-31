@@ -86,3 +86,22 @@ The Now Playing VIDEO MODE label has a tooltip for current quality reported by t
 Playlist rows use the same cobalt triangle as the queue, in the fixed number column without shifting artwork or text. The marker follows the current audio identity across views, search and metadata refresh. Within the source collection, the current queue index distinguishes repeated occurrences; like the queue, the marker remains while paused. Android already highlights the current track using tinted row/title styling.
 
 Known YouTube iframe error codes (2, 5, 100, 101/150, 153) are interpreted in the video-unavailable status while retaining the numeric code; unknown codes remain diagnosable. When an owner disallows embedding, the player falls back to local audio instead of trying to bypass the restriction. See https://developers.google.com/youtube/iframe_api_reference#onError.
+
+### X video widget investigation (2026-12-31)
+
+The official X video-only embed is available through its oEmbed endpoint with the
+video widget type. Trade Secrets (public post 2132190364513775745) returned a
+`twitter-video` widget and creator metadata. X documents the widget, but no
+supported equivalent of the YouTube iframe API for transport, seeking, volume or
+position callbacks was found.
+
+A separate WebView2 DOM-only prototype loaded the official widget without
+starting playback or extracting media URLs. It discovered a real HTML5 video in
+a child frame on the widget's own origin, with its usual play/pause methods,
+currentTime and volume properties. Ordinary page JavaScript cannot access a
+cross-origin frame; WebView2's documented CoreWebView2Frame.ExecuteScriptAsync
+can run script in the frame. This is a feasibility finding, not validated
+playback integration. A future adapter must respect the widget's restrictions,
+keep security/origin handling narrow, prefer supported controls, fall back to
+local audio on failure, and never scrape stream URLs or download external media.
+See https://publish.x.com/ and the Microsoft CoreWebView2Frame API reference.
