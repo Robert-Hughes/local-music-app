@@ -8,7 +8,7 @@
         <package android:name="com.android.systemui"/>
     </queries>
     <!-- Pre-33 platforms intentionally ignore enableOnBackInvokedCallback. -->
-    <application android:theme="@style/AppTheme" android:label="Local Music" android:allowBackup="true" android:enableOnBackInvokedCallback="false" android:supportsRtl="true" android:icon="@mipmap/ic_launcher" tools:ignore="UnusedAttribute">
+    <application android:name=".LocalMusicApplication" android:theme="@style/AppTheme" android:label="Local Music" android:allowBackup="true" android:fullBackupContent="@xml/backup_rules" android:dataExtractionRules="@xml/data_extraction_rules" android:enableOnBackInvokedCallback="false" android:supportsRtl="true" android:icon="@mipmap/ic_launcher" tools:ignore="UnusedAttribute">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
             <intent-filter><action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>

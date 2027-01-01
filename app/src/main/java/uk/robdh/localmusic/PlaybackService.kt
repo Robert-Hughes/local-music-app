@@ -5,7 +5,6 @@ import android.app.PendingIntent
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
-import android.util.Log
 import android.net.Uri
 import android.os.Bundle
 import androidx.media3.common.AudioAttributes
@@ -34,6 +33,15 @@ import com.google.common.util.concurrent.SettableFuture
 // Keep Media3 experimental transport/session APIs confined to this implementation.
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
+    private val diagnosticId = Integer.toHexString(System.identityHashCode(this))
+    private fun diag(message: String) = AutoDiagnostics.i(AutoDiagnostics.AUTO, "Playback service $diagnosticId $message")
+    private fun source(controller: MediaSession.ControllerInfo): String = when {
+        controller.uid == Process.myUid() -> "self"
+        controller.packageName == "com.google.android.projection.gearhead" -> "Android Auto"
+        controller.packageName == "com.android.systemui" -> "System UI"
+        else -> "other"
+    }
+
     private var session: MediaLibrarySession? = null
     private var engine: ExoPlayer? = null
     private val skipUndo=SkipUndo()
@@ -156,9 +164,13 @@ class PlaybackService : MediaLibraryService() {
         engine?.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(valid.toIntArray(),System.nanoTime()))
     }
     private fun restorePaused(player: Player, saved: PlaybackCheckpoint?, token: Long) {
-        if(saved==null) { restoreGate.finishRestore(token,false);return }
+        if(saved==null) { diag("paused restore skipped: no checkpoint"); restoreGate.finishRestore(token,false);return }
+        val stage=AutoDiagnostics.stage("Playback service $diagnosticId paused restore")
         resolveResume(saved) { restored ->
-            if(!restoreGate.canRestore(token,player.mediaItemCount==0))return@resolveResume
+            if(!restoreGate.canRestore(token,player.mediaItemCount==0)) {
+                stage.finish("superseded")
+                return@resolveResume
+            }
             if(restored!=null) {
                 // A cold launch reconstructs the session, it never requests playback.
                 player.playWhenReady=false
@@ -168,7 +180,7 @@ class PlaybackService : MediaLibraryService() {
                 player.prepare()
             }
             restoreGate.finishRestore(token,false)
-            Log.i("LocalMusicAuto","Paused restore: "+(restored?.plan?.tracks?.size ?: 0)+" tracks")
+            stage.finish(if(restored==null)"unavailable" else "loaded ${restored.plan.tracks.size} tracks; paused")
         }
     }
     private fun cancelPendingResume() {
@@ -177,6 +189,7 @@ class PlaybackService : MediaLibraryService() {
         pendingResumeOrder=null
         // Media3 handles failed resumption by attempting play on the current player.
         // Cancel while it is still empty, before a newer selection is installed.
+        diag("pending explicit resumption cancelled")
         old.cancel(false)
         session?.player?.let { if(it.mediaItemCount==0)it.playWhenReady=false }
     }
@@ -212,6 +225,7 @@ class PlaybackService : MediaLibraryService() {
         pendingResumeOrder=null
         pendingResume=null
         applyShuffleOrder(player,pending.order.takeUnless{shuffleChangedDuringStartup})
+        diag("explicit resumption queue installed; items=${player.mediaItemCount}")
         restoreGate.finishRestore(pending.token,true)
         savePlayback()
     }
@@ -243,6 +257,7 @@ class PlaybackService : MediaLibraryService() {
     }
     override fun onCreate() {
         super.onCreate()
+        diag("created")
         val player=ExoPlayer.Builder(this).build().apply {
             setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),true)
@@ -259,19 +274,19 @@ class PlaybackService : MediaLibraryService() {
             .setMediaButtonPreferences(modeButtons(player)).build()
         player.addListener(object:Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int) {
-                Log.i("LocalMusicAuto","PlayWhenReady=$playWhenReady reason=$reason")
+                diag("PlayWhenReady=$playWhenReady reason=$reason")
             }
             override fun onPlaybackStateChanged(playbackState:Int) {
-                Log.i("LocalMusicAuto","Playback state=$playbackState")
+                diag("Playback state=$playbackState")
             }
             override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason:Int) {
-                Log.i("LocalMusicAuto","Suppression reason=$playbackSuppressionReason")
+                diag("Suppression reason=$playbackSuppressionReason")
             }
             override fun onIsPlayingChanged(isPlaying:Boolean) {
-                Log.i("LocalMusicAuto","Is playing=$isPlaying")
+                diag("Is playing=$isPlaying")
             }
             override fun onPlayerError(error:PlaybackException) {
-                Log.w("LocalMusicAuto","Playback error code="+error.errorCodeName)
+                AutoDiagnostics.e(AutoDiagnostics.AUTO,"Playback service $diagnosticId error code="+error.errorCodeName,error)
             }
             override fun onEvents(player:Player,events:Player.Events) {
                 if(events.containsAny(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,Player.EVENT_REPEAT_MODE_CHANGED))
@@ -311,6 +326,7 @@ class PlaybackService : MediaLibraryService() {
         controller.uid==Process.myUid() || controller.isTrusted ||
             MediaHostAccess.isKnownSystemHost(this,controller.uid,controller.packageName)
     override fun onDestroy() {
+        diag("destroyed; items=${session?.player?.mediaItemCount ?: 0} playing=${session?.player?.isPlaying ?: false}")
         handler.removeCallbacks(checkpoint);savePlayback()
         restoreGate.close()
         cancelPendingResume()
@@ -368,7 +384,7 @@ class PlaybackService : MediaLibraryService() {
     private inner class Callback:MediaLibrarySession.Callback {
         override fun onConnect(session:MediaSession,controller:MediaSession.ControllerInfo):MediaSession.ConnectionResult {
             val authorized=isAuthorized(controller)
-            Log.d("LocalMusicAuto","Media controller connection: "+if(authorized)"accepted" else "rejected")
+            diag("controller connect source=${source(controller)} authorized=$authorized trusted=${controller.isTrusted} items=${session.player.mediaItemCount}")
             return if(authorized)MediaSession.ConnectionResult.AcceptedResultBuilder(session).apply {
                 if(controller.uid==Process.myUid())setAvailableSessionCommands(
                     MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
@@ -377,8 +393,16 @@ class PlaybackService : MediaLibraryService() {
             }.build()
                 else MediaSession.ConnectionResult.reject()
         }
+        override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
+            diag("controller disconnected source=${source(controller)} items=${session.player.mediaItemCount} playing=${session.player.isPlaying}")
+            super.onDisconnected(session, controller)
+        }
         override fun onCustomCommand(session:MediaSession,controller:MediaSession.ControllerInfo,customCommand:SessionCommand,args:Bundle):ListenableFuture<SessionResult> {
-            if(controller.uid!=Process.myUid())return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+            if(controller.uid!=Process.myUid()) {
+                if(customCommand.customAction==CAR_TOKEN_COMMAND)diag("CAL media token request denied source=${source(controller)}")
+                return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+            }
+            if(customCommand.customAction==CAR_TOKEN_COMMAND)diag("CAL media token requested")
             return when(customCommand.customAction) {
                 CAR_TOKEN_COMMAND -> Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS,Bundle().apply {
                     putParcelable("token",session.platformToken)
@@ -394,13 +418,18 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         override fun onPlaybackResumption(mediaSession:MediaSession,controller:MediaSession.ControllerInfo,isForPlayback:Boolean):ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val stage = AutoDiagnostics.stage("Playback service $diagnosticId resume source=${source(controller)} isForPlayback=$isForPlayback")
             val saved=PlaybackResumeStore.read(this@PlaybackService)
-                ?: return Futures.immediateFailedFuture(IllegalStateException("No previous playback"))
+                ?: run {
+                    stage.finish("no previous playback")
+                    return Futures.immediateFailedFuture(IllegalStateException("No previous playback"))
+                }
             val future=SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
             if(!isForPlayback) {
                 // System UI may ask at boot for notification metadata only. This
                 // request must not change the live player or supersede startup.
                 resolveResume(saved) { restored ->
+                    stage.finish(if(restored==null)"unavailable" else "metadata resolved")
                     if(restored==null)future.setException(IllegalStateException("Previous music no longer available"))
                     else future.set(MediaSession.MediaItemsWithStartPosition(
                         listOf(MusicRepository.item(restored.plan.tracks[restored.plan.index])),0,restored.plan.positionMs))
@@ -410,19 +439,25 @@ class PlaybackService : MediaLibraryService() {
             val player=mediaSession.player
             if(player.mediaItemCount>0) {
                 // Never replace a queue already loaded by another interaction.
+                stage.finish("queue already available")
                 return Futures.immediateFailedFuture(IllegalStateException("Playback queue already available"))
             }
             val token=restoreGate.beginExplicitResume()
-                ?: return Futures.immediateFailedFuture(IllegalStateException("A new queue is being selected"))
+                ?: run {
+                    stage.finish("selection in progress")
+                    return Futures.immediateFailedFuture(IllegalStateException("A new queue is being selected"))
+                }
             cancelPendingResume()
             pendingResume=future
             resolveResume(saved) { restored ->
                 if(future.isCancelled || !restoreGate.canRestore(token,player.mediaItemCount==0)) {
-                    if(!future.isDone)future.cancel(false)
+                    stage.finish("cancelled or superseded")
+                    if(!future.isDone) { future.cancel(false) }
                     return@resolveResume
                 }
                 if(restored==null) {
                     pendingResume=null
+                    stage.finish("unavailable")
                     // The failed explicit request still must not replace the old checkpoint.
                     restoreGate.finishRestore(token,true)
                     future.setException(IllegalStateException("Previous music no longer available"))
@@ -432,6 +467,7 @@ class PlaybackService : MediaLibraryService() {
                     pendingResumeOrder=PendingResumeOrder(token,items.map { it.mediaId },restored.plan.shuffleOrder)
                     // Media3 performs setMediaItems/prepare/play for a genuine explicit
                     // request. Install the saved shuffle order only on that timeline.
+                    stage.finish("resolved; items=${items.size}")
                     future.set(MediaSession.MediaItemsWithStartPosition(items,restored.plan.index,restored.plan.positionMs))
                     handler.post { if(session!=null)completeExplicitResume(player) }
                 }
@@ -439,7 +475,7 @@ class PlaybackService : MediaLibraryService() {
             return future
         }
         override fun onGetLibraryRoot(session:MediaLibrarySession,browser:MediaSession.ControllerInfo,params:LibraryParams?):ListenableFuture<LibraryResult<MediaItem>> {
-            Log.d("LocalMusicAuto","Library root requested")
+            diag("library root requested source=${source(browser)}")
             val rootParams=LibraryParams.Builder().setExtras(Bundle().apply{
                 putBoolean("android.media.browse.CONTENT_STYLE_SUPPORTED",true)
                 putBoolean("android.media.browse.SEARCH_SUPPORTED",true)
@@ -470,7 +506,7 @@ class PlaybackService : MediaLibraryService() {
                 val start=(page.toLong()*pageSize).coerceIn(0,children.size.toLong()).toInt()
                 val end=(start.toLong()+pageSize.coerceAtLeast(0)).coerceAtMost(children.size.toLong()).toInt()
                 val resultPage=children.subList(start,end)
-                Log.d("LocalMusicAuto","Browse page: "+(if(parentId=="root")"root" else if(parentId=="tracks")"tracks" else "playlist")+" ("+resultPage.size+" items)")
+                AutoDiagnostics.d("LocalMusicAuto","Browse page: "+(if(parentId=="root")"root" else if(parentId=="tracks")"tracks" else "playlist")+" ("+resultPage.size+" items)")
                 future.set(LibraryResult.ofItemList(resultPage,params))
             }
             return future
@@ -508,7 +544,7 @@ class PlaybackService : MediaLibraryService() {
                     restoreGate.transportChanged()
                 }
                 Player.COMMAND_PLAY_PAUSE -> {
-                    Log.i("LocalMusicAuto","Play/pause command from "+controller.packageName)
+                    diag("play/pause requested source=${source(controller)} items=${session.player.mediaItemCount} playWhenReady=${session.player.playWhenReady} explicitPending=${restoreGate.explicitPending}")
                     if(session.player.mediaItemCount>0)restoreGate.transportChanged()
                     else if(restoreGate.explicitPending) {
                         // A second play/pause request while the old empty-player
@@ -519,6 +555,7 @@ class PlaybackService : MediaLibraryService() {
                     }
                 }
                 Player.COMMAND_STOP -> {
+                    diag("stop requested source=${source(controller)}")
                     if(restoreGate.explicitPending) {
                         val token=restoreGate.token
                         cancelPendingResume()
@@ -535,6 +572,8 @@ class PlaybackService : MediaLibraryService() {
             return super.onPlayerCommandRequest(session,controller,playerCommand)
         }
         override fun onPlayerInteractionFinished(session:MediaSession,controller:MediaSession.ControllerInfo,playerCommands:Player.Commands) {
+            if(playerCommands.containsAny(Player.COMMAND_PLAY_PAUSE,Player.COMMAND_STOP))
+                diag("transport interaction finished source=${source(controller)} playWhenReady=${session.player.playWhenReady} playing=${session.player.isPlaying} state=${session.player.playbackState}")
             // Direct queue mutations (e.g. clear/remove) have no onSetMediaItems callback.
             // For asynchronous replacements, checkpoint only the installed queue.
             if(restoreGate.selectionPending && !selectionAwaitingCallback &&

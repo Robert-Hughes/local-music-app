@@ -4,7 +4,6 @@ import android.content.ComponentName
 import android.content.Intent
 import android.media.session.MediaSession as PlatformSession
 import android.os.Bundle
-import android.util.Log
 import android.support.v4.media.session.MediaSessionCompat
 import androidx.car.app.CarAppService
 import androidx.car.app.Screen
@@ -24,7 +23,6 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
-import androidx.media3.session.SessionResult
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import com.google.common.util.concurrent.ListenableFuture
@@ -47,7 +45,7 @@ class LocalMusicCarService : CarAppService() {
     override fun createHostValidator(): HostValidator =
         HostValidator.Builder(this).addAllowedHosts(R.array.car_hosts_allowlist).build()
     override fun onCreateSession(sessionInfo: SessionInfo): Session {
-        Log.i(CAR_LOG_TAG, "CAL host created car session")
+        AutoDiagnostics.i(CAR_LOG_TAG, "CAL host created car session")
         return LocalMusicCarSession()
     }
 }
@@ -64,7 +62,9 @@ internal class LocalMusicCarSession : Session() {
         private set
     private var connection: ListenableFuture<MediaController>? = null
     private var pendingPlayback = false
-    private val diagnosticId = Integer.toHexString(System.identityHashCode(this))
+    internal val diagnosticId = Integer.toHexString(System.identityHashCode(this))
+    private val stages = mutableListOf<AutoDiagnostics.Stage>()
+    private fun stage(name: String) = AutoDiagnostics.stage("CAL session $diagnosticId $name").also { stages += it }
     private val executor get() = ContextCompat.getMainExecutor(carContext)
     private val screens get() = carContext.getCarService(androidx.car.app.ScreenManager::class.java)
 
@@ -78,8 +78,11 @@ internal class LocalMusicCarSession : Session() {
 
     init {
         lifecycle.addObserver(LifecycleEventObserver { _, event ->
+            AutoDiagnostics.d(CAR_LOG_TAG, "CAL session $diagnosticId lifecycle=$event ready=$ready")
             if (event == Lifecycle.Event.ON_DESTROY) {
-                Log.i(CAR_LOG_TAG, "CAL session $diagnosticId destroyed; ready=$ready")
+                stages.forEach { it.finish("abandoned at session destroy") }
+                stages.clear()
+                AutoDiagnostics.i(CAR_LOG_TAG, "CAL session $diagnosticId destroyed; ready=$ready")
                 controller?.removeListener(playerListener)
                 connection?.let(MediaController::releaseFuture)
                 controller = null
@@ -94,21 +97,23 @@ internal class LocalMusicCarSession : Session() {
 
     override fun onCreateScreen(intent: Intent): Screen {
         pendingPlayback = intent.action == SHOW_PLAYBACK
-        Log.i(CAR_LOG_TAG, "CAL session $diagnosticId create screen; playback requested=$pendingPlayback")
+        AutoDiagnostics.i(CAR_LOG_TAG, "CAL session $diagnosticId create screen; playback requested=$pendingPlayback")
         if (connection == null) connect()
         return MusicScreen(this, MusicScreen.View.Home)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        Log.d(CAR_LOG_TAG, "CAL session $diagnosticId new intent; playback requested=${intent.action == SHOW_PLAYBACK}; ready=$ready")
+        AutoDiagnostics.d(CAR_LOG_TAG, "CAL session $diagnosticId new intent; playback requested=${intent.action == SHOW_PLAYBACK}; ready=$ready")
         if (intent.action == SHOW_PLAYBACK) {
             if (ready) showPlayback() else pendingPlayback = true
         }
     }
 
     private fun connect() {
+        val scan = stage("library snapshot")
         MusicRepository.scan(carContext) { result ->
+            scan.finish(if (result.isSuccess) "available (${result.getOrNull()?.tracks?.size ?: 0} tracks)" else "failed")
             executor.execute {
                 snapshot = result.getOrNull()
                 if (snapshot == null) error = "Choose the Music folder on your phone"
@@ -116,38 +121,61 @@ internal class LocalMusicCarSession : Session() {
                 refreshScreen()
             }
         }
-        Log.d(CAR_LOG_TAG, "CAL session $diagnosticId connecting to playback service")
-        val future = MediaController.Builder(carContext, SessionToken(carContext, ComponentName(carContext, PlaybackService::class.java))).buildAsync()
+        AutoDiagnostics.d(CAR_LOG_TAG, "CAL session $diagnosticId connecting to playback service")
+        val controllerStage = stage("controller connection")
+        val future = MediaController.Builder(carContext, SessionToken(carContext, ComponentName(carContext, PlaybackService::class.java)))
+            .setListener(object : MediaController.Listener {
+                override fun onDisconnected(controller: MediaController) {
+                    AutoDiagnostics.w(CAR_LOG_TAG, "CAL session $diagnosticId controller disconnected; ready=$ready lifecycle=${lifecycle.currentState}")
+                }
+            }).buildAsync()
         connection = future
         future.addListener({
             if (lifecycle.currentState == Lifecycle.State.DESTROYED) return@addListener
             try {
                 val c = future.get()
+                controllerStage.finish("connected")
                 controller = c
                 c.addListener(playerListener)
-                Log.i(CAR_LOG_TAG, "CAL session $diagnosticId playback controller connected; requesting media token")
-                val tokenFuture = c.sendCustomCommand(SessionCommand(CAR_TOKEN_COMMAND, Bundle.EMPTY), Bundle.EMPTY)
+                AutoDiagnostics.i(CAR_LOG_TAG, "CAL session $diagnosticId playback controller connected; requesting media token")
+                val tokenStage = stage("media token request")
+                val tokenFuture = try {
+                    c.sendCustomCommand(SessionCommand(CAR_TOKEN_COMMAND, Bundle.EMPTY), Bundle.EMPTY)
+                } catch (e: Exception) {
+                    tokenStage.finish("failed before request")
+                    throw e
+                }
                 tokenFuture.addListener({
                     if (lifecycle.currentState == Lifecycle.State.DESTROYED) return@addListener
                     try {
                         val tokenResult = tokenFuture.get()
-                        Log.d(CAR_LOG_TAG, "CAL session $diagnosticId media token command result=${tokenResult.resultCode}")
+                        tokenStage.finish("result=${tokenResult.resultCode}")
+                        AutoDiagnostics.d(CAR_LOG_TAG, "CAL session $diagnosticId media token command result=${tokenResult.resultCode}")
                         val token = tokenResult.extras.getParcelable<PlatformSession.Token>("token")
                             ?: error("Media session token unavailable")
-                        carContext.getCarService(MediaPlaybackManager::class.java)
-                            .registerMediaPlaybackToken(MediaSessionCompat.Token.fromToken(token))
+                        val registration = stage("media token registration")
+                        try {
+                            carContext.getCarService(MediaPlaybackManager::class.java)
+                                .registerMediaPlaybackToken(MediaSessionCompat.Token.fromToken(token))
+                            registration.finish("call returned")
+                        } catch (e: Exception) {
+                            registration.finish("failed")
+                            throw e
+                        }
                         ready = true
-                        Log.i(CAR_LOG_TAG, "CAL session $diagnosticId media playback token registered; ready=true")
+                        AutoDiagnostics.i(CAR_LOG_TAG, "CAL session $diagnosticId media playback token registration returned; ready=true")
                         refreshScreen()
                         if (pendingPlayback) { pendingPlayback = false; showPlayback() }
                     } catch (e: Exception) {
-                        Log.e(CAR_LOG_TAG, "CAL session $diagnosticId media playback token registration failed", e)
+                        tokenStage.finish("failed")
+                        AutoDiagnostics.e(CAR_LOG_TAG, "CAL session $diagnosticId media playback token registration failed", e)
                         error = "Playback controls unavailable"
                         refreshScreen()
                     }
                 }, executor)
             } catch (e: Exception) {
-                Log.e(CAR_LOG_TAG, "CAL session $diagnosticId failed to connect to playback service", e)
+                controllerStage.finish("failed")
+                AutoDiagnostics.e(CAR_LOG_TAG, "CAL session $diagnosticId failed to connect to playback service", e)
                 error = "Cannot connect to playback"
                 refreshScreen()
             }
@@ -165,6 +193,7 @@ internal class LocalMusicCarSession : Session() {
     }
 
     fun showPlayback() {
+        AutoDiagnostics.d(CAR_LOG_TAG, "CAL session $diagnosticId show playback; ready=$ready")
         if (!ready) { pendingPlayback = true; return }
         if ((runCatching { screens.top }.getOrNull() as? MusicScreen)?.view == MusicScreen.View.Playback) return
         if ((runCatching { screens.top }.getOrNull() as? MusicScreen)?.view == MusicScreen.View.Queue) { screens.pop(); return }
@@ -280,7 +309,30 @@ internal class MusicScreen(private val model: LocalMusicCarSession, val view: Vi
             .setImage(CarIcon.Builder(IconCompat.createWithContentUri(Artwork.uri(track))).build(), Row.IMAGE_TYPE_LARGE)
             .setOnClickListener { model.play(mediaId) }.build()
 
-    override fun onGetTemplate(): Template = when(val current = view) {
+    private var lastTemplateState: String? = null
+
+    override fun onGetTemplate(): Template {
+        val type = when(view) {
+            View.Home -> "home"
+            View.Playback -> "playback"
+            View.Queue -> "queue"
+            View.Search -> "search"
+            is View.Playlist -> "playlist"
+        }
+        val state = "$type ready=${model.ready} library=${model.snapshot != null} error=${model.error != null} queueLoading=$loadingQueue"
+        if (lastTemplateState != state) {
+            AutoDiagnostics.d(CAR_LOG_TAG, "CAL session ${model.diagnosticId} template requested: $state")
+            lastTemplateState = state
+        }
+        return try {
+            template()
+        } catch (e: Exception) {
+            AutoDiagnostics.e(CAR_LOG_TAG, "CAL session ${model.diagnosticId} template build failed: $type", e)
+            throw e
+        }
+    }
+
+    private fun template(): Template = when(val current = view) {
         View.Home -> {
             val snap = model.snapshot
             val h = header("Local Music", root = true, search = snap != null)

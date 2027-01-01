@@ -6,7 +6,6 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.os.SystemClock
 import android.util.AtomicFile
-import android.util.Log
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import org.json.JSONObject
@@ -58,7 +57,7 @@ object MusicRepository {
                 SnapshotStore.write(output.buffered(),tree.toString(),snap)
                 file.finishWrite(output)
             } catch(e:Exception) { file.failWrite(output); throw e }
-        }.onFailure { Log.w("LocalMusicStartup","Could not persist library snapshot") }
+        }.onFailure { AutoDiagnostics.w("LocalMusicStartup","Could not persist library snapshot") }
     }
     /**
      * Serve an existing snapshot without waiting behind a slow directory walk.
@@ -82,7 +81,7 @@ object MusicRepository {
                 current(tree)?.let { return@runCatching it }
                 val start = SystemClock.elapsedRealtime()
                 readCache(app,tree)?.let { cached ->
-                    Log.i("LocalMusicStartup","Snapshot loaded in " + (SystemClock.elapsedRealtime()-start) + " ms; " + cached.tracks.size + " tracks")
+                    AutoDiagnostics.i("LocalMusicStartup","Snapshot loaded in " + (SystemClock.elapsedRealtime()-start) + " ms; " + cached.tracks.size + " tracks")
                     return@runCatching publish(app,tree,cached,false)
                 }
                 scanFresh(app,tree)
@@ -109,7 +108,7 @@ object MusicRepository {
         val fresh = scanSync(ctx,tree)
         publish(ctx,tree,fresh,true)
         writeCache(ctx,tree,fresh)
-        Log.i("LocalMusicStartup","Library revalidated in " + (SystemClock.elapsedRealtime()-start) + " ms; " + fresh.tracks.size + " tracks")
+        AutoDiagnostics.i("LocalMusicStartup","Library revalidated in " + (SystemClock.elapsedRealtime()-start) + " ms; " + fresh.tracks.size + " tracks")
         return fresh
     }
     private data class FileEntry(val path:String,val uri:Uri,val size:Long,val modified:Long)

@@ -475,7 +475,7 @@ class MainActivity:Activity(){
             if(isDestroyed||token!=scanToken)return@runOnUiThread
             result.onSuccess{snap->
                 apply(snap,snapshot!=null)
-                android.util.Log.i("LocalMusicStartup","Library populated in " + (android.os.SystemClock.elapsedRealtime()-started) + " ms; " + visibleTracks.size + " songs")
+                AutoDiagnostics.i("LocalMusicStartup","Library populated in " + (android.os.SystemClock.elapsedRealtime()-started) + " ms; " + visibleTracks.size + " songs")
                 MusicRepository.refresh(this,force){updated->runOnUiThread{
                     if(isDestroyed||token!=scanToken)return@runOnUiThread
                     refreshing=false
