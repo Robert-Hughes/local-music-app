@@ -11,7 +11,7 @@ internal sealed partial class MainWindow
         string dir=Path.Combine(state.DirectoryPath,"x-offline-fixture");
         Directory.CreateDirectory(dir);
         File.WriteAllText(Path.Combine(dir,"probe.html"),
-            """<!doctype html><video preload="auto" src="silent.wav"></video>""");
+            """<!doctype html><video preload="auto" src="silent.wav"></video><script>navigator.mediaSession.metadata=new MediaMetadata({title:"Local Music offline transport fixture"});</script>""");
         File.WriteAllText(Path.Combine(dir,"x-player.html"),
             """<!doctype html><iframe src="https://platform.twitter.com/probe.html"></iframe>""");
         using(var writer=new BinaryWriter(File.Create(Path.Combine(dir,"silent.wav"))))
@@ -46,10 +46,21 @@ internal sealed partial class MainWindow
         var browser=(WebView2)videoPanel.Children[0];
         var guard=await browser.CoreWebView2.ExecuteScriptAsync(XVideoSource.Script(true,true,1000,50,false));
         check("X origin guard rejects non-widget top frame",guard=="null",guard);
+        // The generated fixture contains zero PCM amplitude even when unmuted.
+        source.SetVolume(31,false);
         source.SetPlaying(true);
         bool played=await WaitFor(()=>source.Playing&&source.Position>2400);
         check("X adapter reports advancing playback position",played,new{source.Position,failed});
-        source.SetVolume(31,false);
+        // A real WebView must not publish a second Windows media session.
+        var manager=await Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+        var competing=false;
+        foreach(var session in manager.GetSessions())
+        {
+            if(!session.SourceAppUserModelId.Contains("msedgewebview2",StringComparison.OrdinalIgnoreCase))continue;
+            var media=await session.TryGetMediaPropertiesAsync();
+            competing|=media.Title=="Local Music offline transport fixture";
+        }
+        check("Playing embedded media does not register its own system session",!competing,null);
         source.Seek(3300);
         source.SetVolume(40,true);
         source.Seek(4700);

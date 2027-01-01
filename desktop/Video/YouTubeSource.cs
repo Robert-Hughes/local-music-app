@@ -71,11 +71,7 @@ internal sealed class YouTubeSource(Grid panel, string profile, string id) : IVi
             panel.Children.Add(web);
             WatchStartup();
             var environment = await CoreWebView2Environment.CreateWithOptionsAsync(
-                null, Path.Combine(profile,"WebView2"), new CoreWebView2EnvironmentOptions
-                {
-                    // Playback is requested through native buttons outside the browser.
-                    AdditionalBrowserArguments="--autoplay-policy=no-user-gesture-required"
-                });
+                null, Path.Combine(profile,"WebView2"), VideoBrowser.Options());
             if (finished) return;
             await web.EnsureCoreWebView2Async(environment);
             if (finished) return;

@@ -83,6 +83,28 @@ The optional LOCAL_MUSIC_HANDOVER_TRACE diagnostic now records per-session peak/
 
 The Now Playing VIDEO MODE label has a tooltip for current quality reported by the YouTube onPlaybackQualityChange event. Auto remains in use; the supported YouTube iframe API no longer permits forcing a quality or retrieving it directly. See https://developers.google.com/youtube/iframe_api_revision_history. When no event has arrived the tooltip explicitly reports Auto rather than implying a known resolution.
 
+### Windows global media keys (2027-01-01)
+
+In video mode the embedded WebView2 runtime registered a second Windows system
+media session for the same track. Live GSMTC diagnostics showed
+LocalMusic.Desktop.exe playing with Next/Previous enabled, but the current
+session was msedgewebview2.exe playing with both commands disabled. Windows
+therefore routed the keyboard media keys to the embedded browser rather than
+our shared queue controller.
+
+Both video adapters now use the same per-app WebView2 environment options,
+including Microsoft's documented --disable-features=HardwareMediaKeyHandling
+flag. No global keyboard hook, registry change or ordinary Edge setting
+change is needed. Native SMTC remains responsible for playback and queue
+commands in audio and video mode. The silent offline X-shaped fixture checks
+that embedded playback does not create its own Windows media session; the
+normal integration smoke checks route Play/Pause/Next/Previous via Windows
+GSMTC. All 120 smoke checks and separate-process paused restoration passed,
+with no externally loaded music. Physical media key behaviour in live video
+mode remains to be confirmed by the user.
+
+See https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/webview-features-flags.
+
 ### Playlist current-track marker and YouTube errors
 
 Playlist rows use the same cobalt triangle as the queue, in the fixed number column without shifting artwork or text. The marker follows the current audio identity across views, search and metadata refresh. Within the source collection, the queue index (or matching occurrence ordinal for filtered queues) distinguishes repeated occurrences; like the queue, the marker remains while paused. Android already highlights the current track using tinted row/title styling.

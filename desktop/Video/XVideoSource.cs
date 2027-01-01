@@ -54,11 +54,10 @@ internal sealed class XVideoSource(Grid panel, string profile, string id, string
             panel.Children.Add(web);
             WatchStartup();
             // Use the existing shared browser environment/profile. No extra
-            // flags, authentication, media-request interception or URL extraction.
+            // authentication, media-request interception or URL extraction.
             startupStage="creating environment";
             var environment=await CoreWebView2Environment.CreateWithOptionsAsync(
-                null,Path.Combine(profile,"WebView2"),new CoreWebView2EnvironmentOptions
-                {AdditionalBrowserArguments="--autoplay-policy=no-user-gesture-required"});
+                null,Path.Combine(profile,"WebView2"),VideoBrowser.Options());
             if(finished)return;
             startupStage="initialising WebView2";
             await web.EnsureCoreWebView2Async(environment);
